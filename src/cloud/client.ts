@@ -33,14 +33,37 @@ async function failed(res: Response): Promise<CloudBackupError> {
 
 const backupUrl = (baseUrl: string, id: string) => `${baseUrl}/backup/${id}`;
 
-export async function uploadBackup(baseUrl: string, id: string, body: string, fetchFn: FetchFn = fetch): Promise<void> {
-  const res = await call(fetchFn, backupUrl(baseUrl, id), { method: "PUT", headers: { "content-type": "text/plain" }, body });
+export interface CloudCopy {
+  day: string; // yyyy-mm-dd, or "earlier" for the single copy an older app made
+  updatedAt: string | null;
+  size: number;
+}
+
+// A server deployed before dated copies answers 404 to their addresses.
+const outOfDate = () => new CloudBackupError("The backup server is out of date. Deploy it again (see server/README.md).");
+
+// Saves the day's copy and asks the server to keep only the newest `keep`.
+export async function uploadCopy(baseUrl: string, id: string, day: string, keep: number, body: string, fetchFn: FetchFn = fetch): Promise<void> {
+  const res = await call(fetchFn, `${backupUrl(baseUrl, id)}/${day}?keep=${keep}`, { method: "PUT", headers: { "content-type": "text/plain" }, body });
+  if (res.status === 404) throw outOfDate();
   if (!res.ok) throw await failed(res);
 }
 
-// Null when the server has no backup under this id.
-export async function downloadBackup(baseUrl: string, id: string, fetchFn: FetchFn = fetch): Promise<Downloaded | null> {
-  const res = await call(fetchFn, backupUrl(baseUrl, id), { method: "GET" });
+// Newest first; empty when there is none.
+export async function listCopies(baseUrl: string, id: string, fetchFn: FetchFn = fetch): Promise<CloudCopy[]> {
+  const res = await call(fetchFn, `${backupUrl(baseUrl, id)}/list`, { method: "GET" });
+  if (res.status === 404) throw outOfDate();
+  if (!res.ok) throw await failed(res);
+  const copies = ((await res.json().catch(() => null)) as { copies?: unknown } | null)?.copies;
+  if (!Array.isArray(copies)) throw new CloudBackupError("The server's answer was not what the app expected.");
+  return copies
+    .filter((c): c is CloudCopy => typeof c?.day === "string")
+    .map((c) => ({ day: c.day, updatedAt: c.updatedAt || null, size: Number(c.size) || 0 }));
+}
+
+// Null when that copy is not there any more.
+export async function downloadCopy(baseUrl: string, id: string, day: string, fetchFn: FetchFn = fetch): Promise<Downloaded | null> {
+  const res = await call(fetchFn, `${backupUrl(baseUrl, id)}/${day}`, { method: "GET" });
   if (res.status === 404) return null;
   if (!res.ok) throw await failed(res);
   return { body: await res.text(), updatedAt: res.headers.get("x-updated-at") || null };

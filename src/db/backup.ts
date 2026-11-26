@@ -17,6 +17,7 @@ import type { GiftDirection, GiftType, GiftUnit } from "../domain/gifts";
 import { MAIN_GROUP_ID } from "../domain/groups";
 import type { TransactionSource } from "../domain/transactionSource";
 import { cleanDescription } from "../domain/masterData";
+import { loadAutoBackup, loadChosenCopies, saveAutoBackup, saveCopiesToKeep } from "../settings/cloudBackup";
 import { fromSqlite } from "./assetSql";
 import { getDb, inTransaction } from "./database";
 import { loadOverview } from "./savingsSql";
@@ -185,6 +186,7 @@ export async function exportBackup(): Promise<Backup> {
     format: BACKUP_FORMAT,
     version: BACKUP_VERSION,
     exportedAt: new Date().toISOString(),
+    settings: { autoBackup: await loadAutoBackup(), copies: await loadChosenCopies() },
     categories: categories.map(
       (c): BackupCategory => ({
         category: c.category,
@@ -522,6 +524,10 @@ export async function restoreBackup(backup: Backup, skipped: number): Promise<Re
       else summary.transactionsAlreadyPresent++;
     }
   });
+
+  // Settings come back only where this device has none of its own.
+  if (backup.settings.autoBackup !== null && (await loadAutoBackup()) === null) await saveAutoBackup(backup.settings.autoBackup);
+  if (backup.settings.copies !== null && (await loadChosenCopies()) === null) await saveCopiesToKeep(backup.settings.copies);
 
   return summary;
 }

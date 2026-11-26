@@ -37,6 +37,7 @@ import type { MonthRow, SavingsAccount, SavingsHolding } from "./savings";
 import type { MonthSetup, TemplateGroup, TemplateLine } from "./monthTemplate";
 import { ASSET_TYPES, ASSET_UNITS, GOLD_PURITIES, deriveForAndItem, normaliseAsset, type AssetFields, type AssetStatus } from "./assets";
 import { gramsInputText, parseGramsInput, type GiftDirection, type GiftType, type GiftUnit } from "./gifts";
+import { parseCopies } from "./cloudBackup";
 import { MAIN_GROUP_ID, type GroupStatus } from "./groups";
 import { cleanDescription } from "./masterData";
 import { parseAmountPaise, parseDate } from "./statementParser";
@@ -54,7 +55,8 @@ const LEGACY_BACKUP_FORMAT = "expense-manager-backup";
 // 10: the monthly template (its groups, their entries, and which month each group was set up for).
 // 11: Restore Declined, on a deleted bank row the owner said not to add back.
 // 12: Held For, on a statement row waiting for the owner as a possible duplicate.
-export const BACKUP_VERSION = 12;
+// 13: the cloud backup settings (automatic on or off, copies to keep).
+export const BACKUP_VERSION = 13;
 
 export interface BackupTransaction {
   id: string;
@@ -168,6 +170,25 @@ export interface BackupMonthTemplate {
 
 export const emptyMonthTemplate = (): BackupMonthTemplate => ({ groups: [], lines: [], setups: [] });
 
+// Settings the owner chose that are worth getting back; null = never chosen.
+export interface BackupSettings {
+  autoBackup: boolean | null;
+  copies: number | null;
+}
+
+export const emptySettings = (): BackupSettings => ({ autoBackup: null, copies: null });
+const AUTO_BACKUP_SETTING = "cloud_auto_backup";
+const COPIES_SETTING = "cloud_copies";
+const settingRows = (s: BackupSettings): [string, string][] => [
+  ...(s.autoBackup === null ? [] : [[AUTO_BACKUP_SETTING, s.autoBackup ? "On" : "Off"] as [string, string]]),
+  ...(s.copies === null ? [] : [[COPIES_SETTING, String(s.copies)] as [string, string]]),
+];
+
+function readSetting(settings: BackupSettings, name: string, value: string): void {
+  if (name === AUTO_BACKUP_SETTING) settings.autoBackup = /^on$/i.test(value) ? true : /^off$/i.test(value) ? false : null;
+  if (name === COPIES_SETTING) settings.copies = parseCopies(value);
+}
+
 export interface BackupCategory {
   category: string;
   subcategory: string;
@@ -189,6 +210,7 @@ export interface Backup {
   journeys: BackupJourney[];
   savings: BackupSavings;
   monthTemplate: BackupMonthTemplate;
+  settings: BackupSettings;
   transactions: BackupTransaction[];
 }
 
@@ -663,6 +685,10 @@ function parseJsonBackup(text: string): ParsedBackup {
   }
 
   const savings = readSavings(raw.savings, () => skipped++);
+  const settings = emptySettings();
+  const rawSettings = isObject(raw.settings) ? raw.settings : {};
+  if (typeof rawSettings.autoBackup === "boolean") settings.autoBackup = rawSettings.autoBackup;
+  settings.copies = parseCopies(String(rawSettings.copies ?? ""));
   return {
     backup: {
       format: BACKUP_FORMAT,
@@ -679,6 +705,7 @@ function parseJsonBackup(text: string): ParsedBackup {
       journeys,
       savings,
       monthTemplate: emptyMonthTemplate(),
+      settings,
       transactions,
     },
     skipped,
@@ -967,7 +994,11 @@ export function serializeBackup(backup: Backup): string {
     ...TEMPLATE_LINE_COLUMNS.map((c) => c.header),
     ...blanks(GAP_COLUMNS),
     ...TEMPLATE_SETUP_COLUMNS.map((c) => c.header),
+    ...blanks(GAP_COLUMNS),
+    "Settings Name",
+    "Settings Value",
   ];
+  const settings = settingRows(backup.settings);
 
   const titles = new Map(backup.giftOccasions.map((o) => [o.id, o.title]));
   const count = Math.max(
@@ -988,6 +1019,7 @@ export function serializeBackup(backup: Backup): string {
     backup.monthTemplate.groups.length,
     backup.monthTemplate.lines.length,
     backup.monthTemplate.setups.length,
+    settings.length,
   );
   const rows: string[][] = [header];
   for (let i = 0; i < count; i++) {
@@ -1041,6 +1073,8 @@ export function serializeBackup(backup: Backup): string {
       ...(templateLine ? TEMPLATE_LINE_COLUMNS.map((col) => col.write(templateLine)) : blanks(TEMPLATE_LINE_COLUMNS.length)),
       ...blanks(GAP_COLUMNS),
       ...(templateSetup ? TEMPLATE_SETUP_COLUMNS.map((col) => col.write(templateSetup)) : blanks(TEMPLATE_SETUP_COLUMNS.length)),
+      ...blanks(GAP_COLUMNS),
+      ...(settings[i] ?? blanks(2)),
     ]);
   }
   // The BOM makes Excel read the file as UTF-8 (names and notes in other scripts).
@@ -1095,6 +1129,8 @@ function parseCsvBackup(text: string): ParsedBackup {
   const templateGroupCols = TEMPLATE_GROUP_COLUMNS.map((c) => at(c.header));
   const templateLineCols = TEMPLATE_LINE_COLUMNS.map((c) => at(c.header));
   const templateSetupCols = TEMPLATE_SETUP_COLUMNS.map((c) => at(c.header));
+  const settingCols = [at("Settings Name"), at("Settings Value")];
+  const settings = emptySettings();
   const cell = (row: string[], i: number) => (i < 0 ? "" : unguard((row[i] ?? "").trim()));
 
   let skipped = 0;
@@ -1348,6 +1384,9 @@ function parseCsvBackup(text: string): ParsedBackup {
       else skipped++;
     }
 
+    const [settingName, settingValue] = settingCols.map((i) => cell(row, i));
+    if (settingName) readSetting(settings, settingName, settingValue);
+
     const [tsMonth, tsTemplateGroup, tsGroup, tsFunds] = templateSetupCols.map((i) => cell(row, i));
     if (tsMonth || tsGroup) {
       const month = monthFromWords(tsMonth) ?? (monthOrNull(tsMonth) ? tsMonth : null);
@@ -1375,6 +1414,7 @@ function parseCsvBackup(text: string): ParsedBackup {
       journeys,
       savings,
       monthTemplate,
+      settings,
       transactions,
     },
     skipped,

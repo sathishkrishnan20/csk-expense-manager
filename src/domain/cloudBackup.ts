@@ -25,6 +25,29 @@ const CHECK_BYTES = 1;
 // is in server/src/worker.ts.
 export const MAX_UPLOAD_CHARS = 10_000_000;
 
+// How many dated copies the server keeps (the owner's choice). MAX_COPIES is also in server/src/worker.ts.
+export const DEFAULT_COPIES = 7;
+export const MAX_COPIES = 30;
+
+// A stored or restored number of copies, or null when it is not one the app allows.
+export const parseCopies = (text: string | null | undefined): number | null => {
+  const n = Number(text);
+  return Number.isInteger(n) && n >= 1 && n <= MAX_COPIES ? n : null;
+};
+
+// An app with nothing in it (just installed, or cleared) must not push a good copy out with an empty one.
+export const hasNothingToBackUp = (data: {
+  transactions: readonly unknown[];
+  gifts: readonly unknown[];
+  assets: readonly unknown[];
+  journeys: readonly unknown[];
+  savings: { months: readonly unknown[]; accounts: readonly unknown[]; holdings: readonly unknown[] };
+  monthTemplate: { lines: readonly unknown[] };
+}): boolean =>
+  [data.transactions, data.gifts, data.assets, data.journeys, data.savings.months, data.savings.accounts, data.savings.holdings, data.monthTemplate.lines].every(
+    (list) => list.length === 0,
+  );
+
 // ---- recovery code -------------------------------------------------------------------------------------------
 
 // Crockford base32: no I, L, O or U, so a code read from paper or typed on a phone is hard to get wrong.

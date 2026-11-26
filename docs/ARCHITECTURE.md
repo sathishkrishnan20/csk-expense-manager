@@ -812,34 +812,32 @@ for: free without a card, never pauses when idle, a tiny server we control, work
   (`src/domain/cloudBackup.ts`). It is kept in the Keychain (`secureStorage`), not SQLite: the Keychain
   usually survives a reinstall, and it must not be in a backup file. No user id column was added.
 - **Two values are derived from it with HKDF-SHA256** and cannot be turned back into the secret: the backup
-  **id** (64 hex characters, the KV key) and the AES **key**. Backing up again computes the same id, so the
-  server replaces that one blob; nothing links the id to a person.
+  **id** (64 hex characters) and the AES **key**. The same code always gives the same id, so every backup lands
+  among the same copies; nothing links the id to a person.
 - **Sealed on the phone:** CSV (`serializeBackup`) -> gzip -> AES-256-GCM with a fresh 12-byte nonce and the
   header `EMB\x01` as associated data -> base64 text. Compression comes first because ciphertext does not
   compress. The server holds only that text and an `updatedAt`.
-- **Protocol** (`server/src/worker.ts`, client `src/cloud/client.ts`): `PUT|GET|DELETE /backup/<id>`. The
-  Worker accepts only ids of 64 lowercase hex, bodies that start like a sealed backup (`RU1CA`) and at most
-  10,000,000 characters (`MAX_UPLOAD_CHARS`, the same in the app, checked before upload; KV allows 25 MiB).
-  CORS is open so the web build can call it.
-- **Nothing is scheduled, and there is no on/off switch.** The first "Back up to cloud" on a phone makes the
-  recovery code (`ensureRecoveryCode`), shows it, then uploads; after that the button reads "Back up now".
-  "Show recovery code" can be pressed any time on the phone that made it (it is read from the Keychain).
-- **Restore is the same merge as Import** (`restoreBackup`): it never changes what is on the phone, and it
-  always asks for the recovery code, even when the phone has one. The typed code is only used to read that copy;
-  it is never saved and never replaces the phone's own code. A phone with no code of its own makes a new one on
-  its first backup, so a second phone that restored from the first gets its own entry (the restored data plus
-  its own) and the first copy stays exactly as it was: the phones then back up independently. Trade-off: after
-  replacing a lost phone, the new phone has a new code and the old copy stays as a frozen snapshot (nothing
-  expires, and only the code that made it can delete it). Delete removes this phone's own server copy. There is
-  deliberately no "forget the code" action.
-- **Skip unchanged:** a keyed fingerprint of the CSV is kept in plain storage; if it equals the last upload,
-  nothing is sent. The free tier allows about 1,000 KV writes a day for the whole account (one backup = one
-  write); D1 (100,000 a day) is the upgrade path, with no change to the app.
+- **Protocol** (`server/src/worker.ts`, client `src/cloud/client.ts`): `PUT /backup/<id>/<yyyy-mm-dd>?keep=N`,
+  `GET /backup/<id>/list`, `GET /backup/<id>/<day>`, `DELETE /backup/<id>` (all copies). `PUT|GET /backup/<id>` remain for
+  older builds (GET gives the newest copy); that single blob is listed as `earlier` and ages out like the rest. KV keys are
+  `v:<id>:<day>`. **The new copy is saved before the oldest over `keep` are deleted**, and nothing expires by time.
+  The Worker accepts only ids of 64 lowercase hex, bodies that start like a sealed backup (`RU1CA`) and at most
+  10,000,000 characters (`MAX_UPLOAD_CHARS`); `keep` is 1 to 30 (`MAX_COPIES`, the same in the app).
+  **The server must be deployed before an app with dated copies can back up** (the app says it is out of date).
+- **Manual and automatic.** "Back up now" saves today's copy. **Back up automatically** (off by default, iOS and Android only;
+  web has the button) runs 5 s after the app opens or comes to the front, at most every 30 minutes (`autoBackUp`), and
+  needs a recovery code already on the phone; its last error is shown in Config. **Skip unchanged:** a keyed fingerprint of
+  the CSV is kept in plain storage; if it equals the last upload nothing is sent, so identical copies never push older ones
+  out. An app with nothing in it is not backed up (`hasNothingToBackUp`). The on/off flag and the number of copies are in
+  the backup file (version 13) and are restored only where the phone has none.
+- **Restore is the same merge as Import** (`restoreBackup`): it never changes what is on the phone, so it cannot undo a
+  mistake. The owner types the code, picks a copy by date, and confirms. A phone with no code takes the typed one; a phone
+  with another code is asked whether to switch. "Delete every cloud copy" also turns automatic backup off.
 - **Server address:** `EXPO_PUBLIC_BACKUP_URL` in `.env` (see `server/README.md`). Without it the section says
-  cloud backup is not set up.
+  cloud backup is not set up. The free tier allows about 1,000 KV writes and 1,000 list operations a day for the account.
 - **Limits, stated honestly:** whoever has the id can read the (encrypted) blob, replace or delete it, and the
   id is unguessable but there are no accounts, so anyone who finds the address can store junk under random ids
-  (size cap + shape check only). A lost recovery code means a lost cloud copy. Stored data never expires.
+  (size cap + shape check only). A lost recovery code means lost cloud copies. Stored data never expires.
 - Unit tests: `tests/domain/cloudBackup.test.ts` (code, keys against Node's own HKDF, AES-GCM against Node's
   own decipher, tamper detection), `tests/server/worker.test.ts`, `tests/cloud/client.test.ts` (app and
   Worker together with an in-memory store). **Not verified:** the code in the app on an iPhone, Metro bundling

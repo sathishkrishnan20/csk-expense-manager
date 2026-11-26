@@ -5,9 +5,13 @@ compresses and encrypts the backup on the phone and names it with a hash derived
 (see `src/domain/cloudBackup.ts` and `docs/ARCHITECTURE.md`, "Cloud backup").
 
 ```
-PUT    /backup/<id>   save (replace) the blob      id = 64 lowercase hex characters, body = base64 text, at most 10,000,000 characters
-GET    /backup/<id>   the blob, with an x-updated-at header; 404 if none
-DELETE /backup/<id>   remove it
+PUT    /backup/<id>/<day>?keep=N  save that day's copy (yyyy-mm-dd), then keep only the newest N (1 to 30)
+GET    /backup/<id>/list          the copies, newest first
+GET    /backup/<id>/<day>         one copy, with an x-updated-at header; 404 if none
+GET    /backup/<id>               the newest copy
+PUT    /backup/<id>               save a single copy (older app builds)
+DELETE /backup/<id>               remove every copy
+                                  id = 64 lowercase hex characters, body = base64 text, at most 10,000,000 characters
 
 GET    /mail/<token>        the statement PDFs waiting in a savings inbox (see "Savings inbox" below)
 GET    /mail/<token>/<id>   one PDF
@@ -44,7 +48,8 @@ Open the address in a browser: it should say "CSK Manager backup server".
 
 - About 1,000 KV writes a day for the whole account. One backup is one write, so roughly 1,000 backups a day across all users.
   If the app outgrows that, move the storage to D1 (about 100,000 writes a day free); the app does not change.
-- 1 GB of storage in total. A backup is a few hundred KB, and a new backup replaces the old one.
+- 1 GB of storage in total. A backup is a few hundred KB, and up to 30 dated copies are kept per owner.
+- About 1,000 list operations a day; each backup and each look at the copies uses one.
 - 100,000 requests a day, 25 MiB per value (this Worker accepts at most about 7.5 MB of sealed data).
 
 ## Things to know

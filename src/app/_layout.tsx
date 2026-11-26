@@ -13,6 +13,7 @@ import {
 } from "@expo-google-fonts/roboto";
 import { runStartupSync } from "../alarms/startup";
 import { configureAlarmNotifications } from "../alarms/sync";
+import { autoBackUp } from "../cloud/cloudBackup";
 import { cleanUpOldChats } from "../db/chatHistory";
 import { getDb } from "../db/database";
 import { listenForPhoneMessages } from "../import/phoneInbox";
@@ -78,6 +79,25 @@ export default function RootLayout() {
       if (state === "active") autoPullStatements().catch(() => {});
     });
     return () => subscription.remove();
+  }, [dbReady]);
+
+  // Automatic cloud backup (off until the owner turns it on). A few seconds after opening, so messages and statements being
+  // collected are likely to be in it.
+  useEffect(() => {
+    if (!dbReady) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const later = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => autoBackUp().catch(() => {}), 5000);
+    };
+    later();
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") later();
+    });
+    return () => {
+      subscription.remove();
+      if (timer) clearTimeout(timer);
+    };
   }, [dbReady]);
 
   if (dbError) {

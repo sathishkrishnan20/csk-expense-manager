@@ -45,6 +45,7 @@ const tx = (over: Partial<BackupTransaction> = {}): BackupTransaction => ({
 const backup = (over: Partial<Backup> = {}): Backup => ({
   format: BACKUP_FORMAT,
   version: BACKUP_VERSION,
+  settings: { autoBackup: null, copies: null },
   exportedAt: "2026-10-25T06:00:00.000Z",
   categories: [{ category: "Food", subcategory: "Groceries" }],
   paymentMethods: ["Cash", "UPI"],
@@ -178,13 +179,15 @@ test("CSV layout: transactions, 5 empty columns, category list, 5 empty columns,
   assert.equal(header[list + 115 + 52 + 5], "Template Groups Id");
   assert.equal(header[list + 115 + 52 + 5 + 7 + 5], "Template Lines Id");
   assert.equal(header[list + 115 + 52 + 5 + 7 + 5 + 12 + 5], "Template Setups Month");
-  assert.equal(header.length, list + 115 + 52 + 38);
+  // Version 13: 5 empty columns, then the settings (name, value).
+  assert.equal(header[list + 115 + 52 + 38 + 5], "Settings Name");
+  assert.equal(header.length, list + 115 + 52 + 38 + 7);
   assert.deepEqual(header.slice(0, 5), ["Date", "Type", "Amount", "Category", "Subcategory"]);
 
   // 1 transaction but 3 payment modes: later rows have empty transaction cells.
   assert.equal(lines.length, 1 + 3); // header + one row per payment mode
   assert.match(lines[1], /^23-Oct-2026,Debit,1355\.00,Personal,Clothing,SATHISH KR,UPI,for dresse,2553\.65,Active,/);
-  assert.match(lines[3], new RegExp(`^,{${list + 8}}Card,{196}$`));
+  assert.match(lines[3], new RegExp(`^,{${list + 8}}Card,{203}$`));
 });
 
 test("CSV: text that Excel would run as a formula is protected and restored", () => {
@@ -401,7 +404,7 @@ test("gifts: occasions and gifts survive CSV and JSON, in rupees and grams, with
 test("gifts: a file from before gifts existed restores with none, and damaged gift rows are skipped", () => {
   const old = serializeBackup(backup())
     .split("\r\n")
-    .map((line) => line.split(",").slice(0, -136).join(","))
+    .map((line) => line.split(",").slice(0, -143).join(","))
     .join("\r\n");
   const read = parseBackup(old);
   assert.deepEqual(read.backup.gifts, []);
@@ -472,7 +475,7 @@ test("assets: gold, land, funds and a pledged piece survive CSV and JSON", () =>
 test("assets: a file from before assets existed restores with none, and damaged asset rows are skipped", () => {
   const old = serializeBackup(backup({ assets: [goldAsset()] }))
     .split("\r\n")
-    .map((line) => line.split(",").slice(0, -154).join(","))
+    .map((line) => line.split(",").slice(0, -161).join(","))
     .join("\r\n");
   const read = parseBackup(old);
   assert.deepEqual(read.backup.assets, []);
@@ -525,7 +528,7 @@ test("train journeys: every booking, the times and a note survive CSV and JSON",
 test("train journeys: a file from before they were included restores with none, and damaged rows are skipped", () => {
   const old = serializeBackup(backup({ journeys: [journey()] }))
     .split("\r\n")
-    .map((line) => line.split(",").slice(0, -129).join(","))
+    .map((line) => line.split(",").slice(0, -136).join(","))
     .join("\r\n");
   const read = parseBackup(old);
   assert.deepEqual(read.backup.journeys, []);
@@ -568,7 +571,7 @@ test("the source of an entry survives a backup, and a Source in a file is read a
   // A file edited by hand: an unknown word is read as manual, never as a source the app does not have.
   const edited = text.replace(",Sms,", ",Whatever,");
   assert.equal(parseBackup(edited).backup.transactions[0].source, "manual");
-  assert.equal(BACKUP_VERSION, 12);
+  assert.equal(BACKUP_VERSION, 13);
 });
 
 // ---- For, Item, the two lists and exchanges (version 7)
@@ -750,4 +753,12 @@ test("a \"don't add it back\" answer survives CSV and JSON", () => {
   assert.equal(parseBackup(serializeBackup(original)).backup.transactions[0].restoreDeclined, true);
   assert.equal(parseBackup(JSON.stringify(original)).backup.transactions[0].restoreDeclined, true);
   assert.equal(parseBackup(serializeBackup(original)).backup.transactions[0].heldFor, "m-abc");
+});
+
+test("the cloud backup settings survive CSV and JSON, and a file without them has none", () => {
+  const original = backup({ settings: { autoBackup: true, copies: 10 } });
+  assert.deepEqual(parseBackup(serializeBackup(original)).backup.settings, { autoBackup: true, copies: 10 });
+  assert.deepEqual(parseBackup(JSON.stringify(original)).backup.settings, { autoBackup: true, copies: 10 });
+  assert.deepEqual(parseBackup(serializeBackup(backup())).backup.settings, { autoBackup: null, copies: null });
+  assert.deepEqual(parseBackup(JSON.stringify(backup({ settings: { autoBackup: false, copies: 99 } }))).backup.settings, { autoBackup: false, copies: null });
 });

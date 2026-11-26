@@ -2,21 +2,23 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { importStatement, type ImportDeps, type ImportedTransaction } from "../../src/import/importStatement";
 import { scopeStore, type KeyedStore } from "../../src/import/scopedStore";
+import { groupByBankKey } from "../../src/import/storedCopies";
 
 const STATEMENT = [
   "131\t23/10/2026\t23/10/2026\t\tUPI/SATHISH KR/XX20-1@okhdfcb/for dresse/AXIS BANK/629618527541/ICI1\t1355.00\t0.00\t2553.65",
   "134\t25/10/2026\t25/10/2026\t\tNEFT-REFUND-SHOP\t0.00\t500.00\t2699.65",
 ].join("\n");
 
-// What the SQLite store does, in memory: rows by scoped key, each remembering its group.
+// What the SQLite store does, in memory: rows by stored key, each remembering its group.
 class MemoryKeyedStore implements KeyedStore {
   rows = new Map<string, { row: ImportedTransaction; groupId: string }>();
   deleted = new Set<string>();
-  async existingKeys(keys: string[]) {
-    return new Set(keys.filter((k) => this.rows.has(k)));
-  }
-  async deletedKeys(keys: string[]) {
-    return new Set(keys.filter((k) => this.deleted.has(k)));
+  declined = new Set<string>();
+  async copies(bankKeys: string[]) {
+    const all = [...this.rows].map(([storedKey, { groupId }]) => ({
+      id: storedKey, storedKey, groupId, deleted: this.deleted.has(storedKey), declined: this.declined.has(storedKey), fromSms: false,
+    }));
+    return groupByBankKey(all, bankKeys);
   }
   async insert(rows: ImportedTransaction[], groupId: string) {
     for (const row of rows) this.rows.set(row.dedupeKey, { row, groupId });
@@ -29,51 +31,68 @@ const deps = (store: ImportDeps["store"]): ImportDeps => ({
   classify: async (rows) => new Map(rows.map((_, i) => [i, { category: "Food", subcategory: "Restaurant" }])),
 });
 
-test("the same statement imported into Main and into a group makes two sets of rows", async () => {
+test("a statement already imported into one group is skipped everywhere else, saying where it is", async () => {
   const inner = new MemoryKeyedStore();
-  const main = await importStatement(STATEMENT, deps(scopeStore(inner, "main")));
   const group = await importStatement(STATEMENT, deps(scopeStore(inner, "g-x")));
-
-  assert.equal(main.imported, 2);
   assert.equal(group.imported, 2);
-  assert.deepEqual(
-    [...inner.rows.keys()].sort(),
-    ["g-x|row:2026-10-25|C|50000|269965|neft-refund-shop", "g-x|upi:629618527541:D", "row:2026-10-25|C|50000|269965|neft-refund-shop", "upi:629618527541:D"].sort(),
-  );
-  assert.equal(inner.rows.get("upi:629618527541:D")?.groupId, "main");
-  assert.equal(inner.rows.get("g-x|upi:629618527541:D")?.groupId, "g-x");
-});
+  assert.deepEqual([...inner.rows.keys()].sort(), ["g-x|row:2026-10-25|C|50000|269965|neft-refund-shop", "g-x|upi:629618527541:D"]);
 
-test("importing again into the same group skips what is already there", async () => {
-  const inner = new MemoryKeyedStore();
-  await importStatement(STATEMENT, deps(scopeStore(inner, "g-x")));
-  const again = await importStatement(STATEMENT, deps(scopeStore(inner, "g-x")));
-  assert.equal(again.imported, 0);
-  assert.equal(again.alreadyStored, 2);
+  for (const other of ["main", "g-y", "g-x"]) {
+    const again = await importStatement(STATEMENT, deps(scopeStore(inner, other)));
+    assert.equal(again.imported, 0);
+    assert.equal(again.alreadyStored, 2);
+    assert.deepEqual(again.alreadyIn, [{ groupId: "g-x", count: 2 }]);
+  }
   assert.equal(inner.rows.size, 2);
 });
 
-test("a row deleted in one group is reported there only", async () => {
+test("a moved row is still recognised, and reported in the group it is in now", async () => {
+  const inner = new MemoryKeyedStore();
+  await importStatement(STATEMENT, deps(scopeStore(inner, "main")));
+  inner.rows.get("upi:629618527541:D")!.groupId = "g-x";
+
+  const again = await importStatement(STATEMENT, deps(scopeStore(inner, "main")));
+  assert.equal(again.imported, 0);
+  assert.deepEqual(again.alreadyIn.sort((a, b) => a.groupId.localeCompare(b.groupId)), [{ groupId: "g-x", count: 1 }, { groupId: "main", count: 1 }]);
+});
+
+test("a deleted row is asked about from any group until the owner says no", async () => {
   const inner = new MemoryKeyedStore();
   await importStatement(STATEMENT, deps(scopeStore(inner, "g-x")));
   inner.deleted.add("g-x|upi:629618527541:D");
 
-  const sameGroup = await importStatement(STATEMENT, deps(scopeStore(inner, "g-x")));
-  assert.deepEqual(sameGroup.deletedEarlier.map((r) => r.dedupeKey), ["upi:629618527541:D"]);
+  const elsewhere = await importStatement(STATEMENT, deps(scopeStore(inner, "main")));
+  assert.deepEqual(elsewhere.deletedEarlier.map((r) => r.dedupeKey), ["upi:629618527541:D"]);
+  assert.equal(elsewhere.imported, 0);
+  assert.equal(elsewhere.leftOut, 0);
 
-  const main = await importStatement(STATEMENT, deps(scopeStore(inner, "main")));
-  assert.equal(main.deletedEarlier.length, 0);
-  assert.equal(main.imported, 2);
+  inner.declined.add("g-x|upi:629618527541:D");
+  for (const group of ["main", "g-x"]) {
+    const after = await importStatement(STATEMENT, deps(scopeStore(inner, group)));
+    assert.deepEqual(after.deletedEarlier, []);
+    assert.equal(after.leftOut, 1);
+    assert.equal(after.alreadyStored, 1);
+    assert.equal(after.imported, 0);
+  }
 });
 
-test("sms keys and enrichment go through the group's scoped keys", async () => {
-  const seen: { sms: string[]; enriched: string[]; recategorised: string[] } = { sms: [], enriched: [], recategorised: [] };
+test("a payment that is live in one group and deleted in another counts as there", async () => {
+  const inner = new MemoryKeyedStore();
+  await importStatement(STATEMENT, deps(scopeStore(inner, "main")));
+  const kept = inner.rows.get("upi:629618527541:D")!;
+  inner.rows.set("g-x|upi:629618527541:D", { row: kept.row, groupId: "g-x" }); // from before a payment was kept once
+  inner.deleted.add("g-x|upi:629618527541:D");
+
+  const summary = await importStatement(STATEMENT, deps(scopeStore(inner, "g-x")));
+  assert.deepEqual(summary.deletedEarlier, []);
+  assert.equal(summary.alreadyStored, 2);
+});
+
+test("sms entries are found in whichever group they are, and filled in and categorised by their stored key", async () => {
+  const seen: { enriched: string[]; recategorised: string[] } = { enriched: [], recategorised: [] };
   const inner: KeyedStore = {
-    existingKeys: async (keys) => new Set(keys),
-    smsKeys: async (keys) => {
-      seen.sms = keys;
-      return new Set(keys);
-    },
+    copies: async (keys) =>
+      groupByBankKey([{ id: "1", storedKey: "g-x|upi:111122223333:D", groupId: "g-y", deleted: false, declined: false, fromSms: true }], keys),
     enrich: async (rows) => {
       seen.enriched = rows.map((r) => r.dedupeKey);
       return { updated: rows.length, aiLabelled: rows };
@@ -86,25 +105,21 @@ test("sms keys and enrichment go through the group's scoped keys", async () => {
   };
   const row = { dedupeKey: "upi:111122223333:D" } as never;
 
-  const inGroup = scopeStore(inner, "g-x");
-  assert.deepEqual([...(await inGroup.smsKeys!(["upi:111122223333:D"]))], ["upi:111122223333:D"]);
-  assert.deepEqual(seen.sms, ["g-x|upi:111122223333:D"]);
-  const done = await inGroup.enrich!([row]);
+  const store = scopeStore(inner, "main");
+  assert.deepEqual([...(await store.smsKeys!(["upi:111122223333:D"]))], ["upi:111122223333:D"]);
+  const done = await store.enrich!([row]);
   assert.equal(done.updated, 1);
   assert.deepEqual(seen.enriched, ["g-x|upi:111122223333:D"]);
   assert.deepEqual(done.aiLabelled.map((r) => r.dedupeKey), ["upi:111122223333:D"]); // back to the bank's own key
-  await inGroup.recategorise!([{ dedupeKey: "upi:111122223333:D", classification: { category: "Food", subcategory: "Groceries" } }], "m");
+  await store.recategorise!([{ dedupeKey: "upi:111122223333:D", classification: { category: "Food", subcategory: "Groceries" } }], "m");
   assert.deepEqual(seen.recategorised, ["g-x|upi:111122223333:D"]);
-
-  await scopeStore(inner, "main").enrich!([row]);
-  assert.deepEqual(seen.enriched, ["upi:111122223333:D"]);
 });
 
 test("rows are inserted with the source the store was made for: a statement by default, or the automatic bank SMS route", async () => {
   const seen: string[] = [];
   const inner: KeyedStore = {
-    async existingKeys() {
-      return new Set();
+    async copies() {
+      return new Map();
     },
     async insert(rows, _groupId, source) {
       seen.push(`${source}:${rows.length}`);

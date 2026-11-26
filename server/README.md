@@ -78,8 +78,12 @@ Set up once, after the backup server above works (the domain must be in the **sa
 4. Deploy again: `npx wrangler deploy`.
 5. Back in Email Routing, open Routing rules, edit the **Catch-all address**, set the action to **Send to a Worker**, choose `csk-manager-backup`, and enable it. (The Worker
    refuses any address that is not a private savings address, so a catch-all is safe.)
-6. In the app: Config > Savings by email. Enter the domain and tap Create my address. Then, in Gmail, add that address as a forwarding address (the confirmation code arrives
+6. In the app: Config > Statements by email. Enter the domain and tap Create my address. Then, in Gmail, add that address as a forwarding address (the confirmation code arrives
    in your own inbox through `FORWARD_TO`) and make a filter that forwards the statement sender's emails that have an attachment to it.
+
+**Bank statement:** the same address and Worker take it. Add a second Gmail filter for the bank's statement email (From the bank's sender, a subject that only
+statements have, Has attachment, forward to the same address), and if `ALLOWED_SENDERS` is set, add the bank's domain to it. Save the PDF's password in the app under
+Config > Statement passwords.
 
 To check it, forward last month's statement email to the address by hand, then open Savings in the app.
 

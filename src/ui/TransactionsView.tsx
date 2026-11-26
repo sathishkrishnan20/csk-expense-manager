@@ -14,7 +14,7 @@ import { TransactionList } from "./TransactionList";
 import { colors } from "./theme";
 
 // The transactions of the groups chosen in the Group filter (the page's own group to begin with; one, several or all), newest first, with
-// the other filters and select-then-duplicate. `header` is the page's title bar.
+// the other filters and select-then-duplicate or move. `header` is the page's title bar.
 export function TransactionsView({ groupId, header }: { groupId: string; header: ReactNode }) {
   const [items, setItems] = useState<TransactionRecord[] | null>(null);
   const dataVersion = useDataVersion();

@@ -12,7 +12,8 @@ export interface MailPull {
 }
 
 export interface MailImporters {
-  pdf: (bytes: Uint8Array, onProgress: (message: string) => void) => Promise<ImportReport>;
+  // null when what was imported is not a savings statement (a bank statement reports itself).
+  pdf: (bytes: Uint8Array, onProgress: (message: string) => void) => Promise<ImportReport | null>;
   text: (mail: MailText) => Promise<ImportReport>;
 }
 
@@ -37,7 +38,8 @@ export async function collectMail(
           if (!mail) throw new Error("the saved email could not be read.");
           result.reports.push(await importers.text(mail));
         } else {
-          result.reports.push(await importers.pdf(bytes, onProgress));
+          const report = await importers.pdf(bytes, onProgress);
+          if (report) result.reports.push(report);
         }
         await deleteMail(where.baseUrl, where.token, item.id, fetchFn).catch(() => undefined);
       } catch (err) {

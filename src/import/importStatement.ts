@@ -7,11 +7,14 @@ export interface ImportedTransaction extends ParsedTransaction, Classification {
   classifiedBy: string;
   paymentMethod: string | null;
   description: string | null;
+  heldFor?: string; // set to hold the row as a possible duplicate of that entry
 }
 
 export interface TransactionStore {
-  existingKeys(keys: string[]): Promise<Set<string>>; // includes deleted rows
+  existingKeys(keys: string[]): Promise<Set<string>>; // in any group, including deleted rows
   deletedKeys?(keys: string[]): Promise<Set<string>>; // the subset the owner deleted
+  declinedKeys?(keys: string[]): Promise<Set<string>>; // of those, the ones the owner said not to add back or ask about again
+  groupsOf?(keys: string[]): Promise<Map<string, string>>; // the group each key that is still there is in
   // Entries the app added by itself from a bank SMS (they have a payee and amount but no narration, UPI note or balance), among these keys.
   smsKeys?(keys: string[]): Promise<Set<string>>;
   // Fills in what the statement knows about such entries (payee, UPI note, balance); it does not touch a category. Returns how many were
@@ -34,12 +37,14 @@ export interface ImportSummary {
   parsed: number;
   skippedLines: number;
   duplicatesInFile: number;
-  alreadyStored: number; // already in the app and still there
+  alreadyStored: number; // already in the app and still there, in any group
+  alreadyIn: { groupId: string; count: number }[]; // where those are
   enriched: number; // of those, entries that came from a bank SMS and got their payee, note and balance from this statement
   recategorised: number; // of those, entries the AI then put in a better category, now that it can see the UPI note
   // Rows of this file the owner deleted earlier. They are not added again unless the owner
   // asks (see restoreDeleted), so a deliberate delete survives importing an overlapping statement.
   deletedEarlier: ParsedTransaction[];
+  leftOut: number; // deleted earlier, and the owner has already said no to adding them back, so they are not asked about
   imported: number;
   notSaved: number;
   error: string | null;
@@ -93,7 +98,14 @@ export async function importParsed({ rows, skippedLines }: ParseResult, deps: Im
   const existing = await deps.store.existingKeys(keys);
   const deleted = existing.size > 0 && deps.store.deletedKeys ? await deps.store.deletedKeys(keys) : new Set<string>();
   const fresh = [...unique.values()].filter((r) => !existing.has(r.dedupeKey));
-  const deletedEarlier = [...unique.values()].filter((r) => deleted.has(r.dedupeKey));
+  const declined = deleted.size > 0 && deps.store.declinedKeys ? await deps.store.declinedKeys(keys) : new Set<string>();
+  const deletedEarlier = [...unique.values()].filter((r) => deleted.has(r.dedupeKey) && !declined.has(r.dedupeKey));
+  const leftOut = [...unique.keys()].filter((k) => declined.has(k)).length;
+
+  const inGroup = new Map<string, number>();
+  if (existing.size > 0 && deps.store.groupsOf) {
+    for (const groupId of (await deps.store.groupsOf([...existing])).values()) inGroup.set(groupId, (inGroup.get(groupId) ?? 0) + 1);
+  }
 
   // An entry added from a bank SMS has less than the statement row (a cut-short payee, no UPI note, no balance): the statement fills it in.
   let enriched = 0;
@@ -112,10 +124,12 @@ export async function importParsed({ rows, skippedLines }: ParseResult, deps: Im
     parsed: rows.length,
     skippedLines,
     duplicatesInFile: rows.length - unique.size,
-    alreadyStored: unique.size - fresh.length - deletedEarlier.length,
+    alreadyStored: unique.size - fresh.length - deletedEarlier.length - leftOut,
+    alreadyIn: [...inGroup].map(([groupId, count]) => ({ groupId, count })),
     enriched,
     recategorised,
     deletedEarlier,
+    leftOut,
     imported: 0,
     notSaved: 0,
     error: null,

@@ -139,3 +139,12 @@ test("a purchase confirmation email with no attachment is kept as text, collecte
   const left = await collectMail({ baseUrl: BASE, token: TOKEN }, { pdf: async () => report("PDF"), text: async () => report("Email") }, () => {}, s.fetchFn);
   assert.equal(left.found, 0);
 });
+
+test("a PDF that reports itself (a bank statement) adds no savings report and is still removed from the server", async () => {
+  const s = server();
+  await s.deliver("bank.pdf", "%PDF bank");
+  const pull = await collectMail({ baseUrl: BASE, token: TOKEN }, { pdf: async () => null, text: async () => report("MF") }, () => {}, s.fetchFn);
+  assert.deepEqual([pull.found, pull.reports.length, pull.errors.length], [1, 0, 0]);
+  const again = await collectMail({ baseUrl: BASE, token: TOKEN }, { pdf: async () => null, text: async () => report("MF") }, () => {}, s.fetchFn);
+  assert.equal(again.found, 0);
+});

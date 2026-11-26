@@ -109,7 +109,7 @@ async function collect(): Promise<SmsPullResult> {
               },
             );
             result.added += summary.imported;
-            result.alreadyHad += summary.alreadyStored + summary.deletedEarlier.length;
+            result.alreadyHad += summary.alreadyStored + summary.deletedEarlier.length + summary.leftOut;
           } catch (err) {
             failure = err;
           }

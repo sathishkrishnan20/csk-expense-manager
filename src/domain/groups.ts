@@ -39,7 +39,7 @@ export const isMainGroup = (id: string): boolean => id === MAIN_GROUP_ID;
 export const balanceOf = (g: { inPaise: number; outPaise: number; subgroupsPaise?: number }): number =>
   g.inPaise - g.outPaise + (g.subgroupsPaise ?? 0);
 
-type Linked = { id: string; parentId: string | null };
+export type Linked = { id: string; parentId: string | null };
 
 export const childrenOf = <G extends Linked>(groups: readonly G[], parentId: string): G[] =>
   groups.filter((g) => g.parentId === parentId && g.id !== parentId);
@@ -122,10 +122,18 @@ export function stripGroups<G extends Group>(groups: readonly G[], currentId: st
 }
 
 // The key a statement row is stored under. Rows imported into Main keep the bank's own key, so data from
-// before groups is unchanged; rows imported into a group get the group id in front, which lets the same
-// bank row be imported into a group without colliding with Main. The key is fixed at import time.
+// before groups is unchanged; rows imported into a group get the group id in front. The key is fixed at import
+// time, also when the row is later moved, so it does not say which group the row is in now (group_id does).
 export function scopedKey(groupId: string, bankKey: string): string {
   return isMainGroup(groupId) ? bankKey : `${groupId}|${bankKey}`;
+}
+
+// The bank's own key inside a stored one, so a payment is recognised whichever group it was imported into. Keys of other
+// kinds (a mutual fund purchase's `sip|...`) are returned as they are.
+export function bankKeyOf(storedKey: string): string {
+  if (/^(upi|row):/.test(storedKey)) return storedKey;
+  const scoped = /^[^|]*\|((?:upi|row):[\s\S]*)$/.exec(storedKey);
+  return scoped ? scoped[1] : storedKey;
 }
 
 export function groupDatesLabel(g: Pick<Group, "startDate" | "endDate">, format: (iso: string) => string): string | null {

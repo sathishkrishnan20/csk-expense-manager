@@ -2,14 +2,16 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { FlatList, StyleSheet, View } from "react-native";
 import { useRouter } from "expo-router";
 import { listGroupsWithBalances } from "../db/groups";
-import type { TransactionRecord } from "../db/transactions";
+import { moveTransactions, type TransactionRecord } from "../db/transactions";
 import { createdGroupInfo, type GroupWithBalance } from "../domain/groups";
 import type { CategoryDef } from "../domain/masterData";
 import { keepPresent, selectAll, toggle } from "../domain/selection";
 import { NO_FILTERS, activeFilterCount, applyFilters, type TransactionFilters } from "../domain/transactionFilters";
+import { bumpDataVersion } from "../import/dataVersion";
 import { useAddClearance } from "./AddMenu";
+import { MoveSheet } from "./MoveSheet";
 import { T } from "./Text";
-import { Button, TextButton } from "./forms";
+import { Button, TextButton, useSnackbar } from "./forms";
 import { TransactionFiltersPanel } from "./TransactionFilters";
 import { RowDivider, TransactionRow } from "./TransactionRow";
 import { setPendingDuplicate } from "./pendingDuplicate";
@@ -27,13 +29,15 @@ interface Props {
   emptyText: string;
 }
 
-// One group's transactions with the filters, and the select-then-Duplicate flow: long-press a row to start
-// selecting, tick rows (or "Select all" for everything the filters show), then Duplicate.
+// One group's transactions with the filters, and the select-then-Duplicate-or-Move flow: long-press a row to start
+// selecting, tick rows (or "Select all" for everything the filters show), then Duplicate or Move.
 export function TransactionList({ groupId, items, categories, filters, onFiltersChange, header, emptyText, resetKey, groupNames }: Props) {
   const clearance = useAddClearance();
   const router = useRouter();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [selecting, setSelecting] = useState(false);
+  const [moving, setMoving] = useState(false);
+  const snackbar = useSnackbar();
 
   const all = useMemo(() => items ?? [], [items]);
 
@@ -59,6 +63,7 @@ export function TransactionList({ groupId, items, categories, filters, onFilters
   useEffect(() => {
     setSelected(new Set());
     setSelecting(false);
+    setMoving(false);
   }, [groupId, resetKey]);
   useEffect(() => {
     setSelected((current) => keepPresent(current, all.map((t) => t.id)));
@@ -67,6 +72,18 @@ export function TransactionList({ groupId, items, categories, filters, onFilters
   const stopSelecting = () => {
     setSelecting(false);
     setSelected(new Set());
+  };
+
+  const move = async (ids: string[], targetId: string, targetName: string) => {
+    setMoving(false);
+    try {
+      const n = await moveTransactions(ids, targetId);
+      stopSelecting();
+      bumpDataVersion(); // the page reloads its list
+      snackbar.show(`${n} moved to ${targetName}`, 3000);
+    } catch (err) {
+      snackbar.show(err instanceof Error ? err.message : String(err), 4000);
+    }
   };
 
   const duplicate = () => {
@@ -83,12 +100,17 @@ export function TransactionList({ groupId, items, categories, filters, onFilters
     <View style={styles.page}>
       {selecting ? (
         <View style={styles.bar}>
-          <T weight="medium" style={styles.count}>
-            {selected.size} selected
-          </T>
-          <TextButton label="Select all" onPress={() => setSelected(selectAll(shown.map((t) => t.id)))} />
-          <TextButton label="Cancel" onPress={stopSelecting} />
-          <Button label="Duplicate" onPress={duplicate} disabled={selected.size === 0} />
+          <View style={styles.barRow}>
+            <T weight="medium" style={styles.count}>
+              {selected.size} selected
+            </T>
+            <TextButton label="Select all" onPress={() => setSelected(selectAll(shown.map((t) => t.id)))} />
+            <TextButton label="Cancel" onPress={stopSelecting} />
+          </View>
+          <View style={styles.barActions}>
+            <Button label="Move" onPress={() => setMoving(true)} disabled={selected.size === 0} />
+            <Button label="Duplicate" onPress={duplicate} disabled={selected.size === 0} />
+          </View>
         </View>
       ) : null}
 
@@ -145,13 +167,17 @@ export function TransactionList({ groupId, items, categories, filters, onFilters
           ) : undefined
         }
       />
+      <MoveSheet visible={moving} rows={all.filter((t) => selected.has(t.id))} onClose={() => setMoving(false)} onMove={move} />
+      {snackbar.node}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.background },
-  bar: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 8, paddingVertical: 6, backgroundColor: "#fff", ...shadow.low },
+  bar: { gap: 4, paddingHorizontal: 8, paddingVertical: 6, backgroundColor: "#fff", ...shadow.low },
+  barRow: { flexDirection: "row", alignItems: "center", gap: 4 },
+  barActions: { flexDirection: "row", justifyContent: "flex-end", gap: 8 },
   count: { flex: 1, fontSize: 15 },
   emptyBox: { alignItems: "center", marginTop: 48 },
   empty: { textAlign: "center", color: colors.textSecondary, marginTop: 48, marginHorizontal: 32 },

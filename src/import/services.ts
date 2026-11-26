@@ -1,9 +1,8 @@
-import { applyClassifications, createSqliteStore, listReclassifyCandidates, restoreDeleted } from "../db/transactions";
+import { applyClassifications, createSqliteStore, declineRestore, listReclassifyCandidates, restoreDeleted } from "../db/transactions";
 import { loadCategories } from "../db/config";
 import { classifyBatch, type ClassifiableRow } from "../llm/classify";
 import { createLlmCall, providerNeedsKey } from "../llm/providers";
 import { loadSettings } from "../settings/settings";
-import { scopedKey } from "../domain/groups";
 import type { ParsedTransaction } from "../domain/statementParser";
 import type { Classification, Direction } from "../domain/taxonomy";
 import { importParsed, importStatement, type ImportSummary } from "./importStatement";
@@ -81,21 +80,23 @@ export interface RestoreOutcome {
   error: string | null;
 }
 
-// "Add them back" on the import summary: re-activates the deleted bank rows that were in the
-// file and categorises them again with the selected AI. A category the owner chose by hand is kept.
+// "Don't add" on the import summary: those rows are not asked about again.
+export const declineRestoreRows = (rows: ParsedTransaction[]): Promise<void> => declineRestore(rows.map((r) => r.dedupeKey));
+
+// "Add them back" on the import summary: re-activates the deleted bank rows that were in the file, into the group chosen for the
+// import, and categorises them again with the selected AI. A category the owner chose by hand is kept.
 export async function restoreDeletedRows(
   rows: ParsedTransaction[],
   onProgress: (message: string) => void,
   groupId: string,
 ): Promise<RestoreOutcome> {
-  // Rows are stored under the group's scoped key, which is also their id.
-  const { restored, reclassifiable } = await restoreDeleted(rows.map((r) => scopedKey(groupId, r.dedupeKey)));
+  const { restored, reclassifiable } = await restoreDeleted(rows.map((r) => r.dedupeKey), groupId);
   const outcome: RestoreOutcome = { restored, keptManual: restored - reclassifiable.size, summary: null, error: null };
 
   const candidates: ReclassifyCandidate[] = rows
-    .filter((r) => reclassifiable.has(scopedKey(groupId, r.dedupeKey)))
+    .filter((r) => reclassifiable.has(r.dedupeKey))
     .map((r) => ({
-      id: scopedKey(groupId, r.dedupeKey), // imported rows use their (scoped) bank key as id
+      id: reclassifiable.get(r.dedupeKey)!,
       direction: r.direction,
       amountPaise: r.amountPaise,
       payee: r.payee,

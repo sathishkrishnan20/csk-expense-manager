@@ -45,6 +45,8 @@ interface TransactionRow {
   classified_by: string;
   group_id: string;
   created_group_id: string | null;
+  restore_declined: number;
+  held_for: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -132,6 +134,8 @@ function toBackupTransaction(r: TransactionRow): BackupTransaction {
     classifiedBy: r.classified_by,
     groupId: r.group_id,
     createdGroupId: r.created_group_id,
+    restoreDeclined: r.restore_declined === 1,
+    heldFor: r.held_for,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
@@ -483,8 +487,8 @@ export async function restoreBackup(backup: Backup, skipped: number): Promise<Re
         `INSERT OR IGNORE INTO transactions
            (id, dedupe_key, source, status, txn_date, direction, amount_paise, balance_paise, category, subcategory,
             payee, payment_method, description, narration, vpa, note, payee_bank, upi_ref, classified_by, group_id,
-            created_group_id, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+            created_group_id, restore_declined, held_for, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                  COALESCE(?, datetime('now')), COALESCE(?, datetime('now')))`,
         [
           t.id,
@@ -508,6 +512,8 @@ export async function restoreBackup(backup: Backup, skipped: number): Promise<Re
           t.classifiedBy,
           known.has(t.groupId) ? t.groupId : MAIN_GROUP_ID, // a group missing from the file falls back to Main
           t.createdGroupId && known.has(t.createdGroupId) ? t.createdGroupId : null,
+          t.restoreDeclined ? 1 : 0,
+          t.status === "DELETED" ? t.heldFor : null,
           t.createdAt,
           t.updatedAt,
         ],

@@ -47,9 +47,9 @@ export default function Config() {
   const goBack = useTabBack();
   // A link can open a section straight away (the Home screen's bank SMS bar opens "sms"); `at` makes the same link work twice.
   const { open, at } = useLocalSearchParams<{ open?: string; at?: string }>();
-  const [expanded, setExpanded] = useState<Section>(open === "sms" ? "sms" : "payments");
+  const [expanded, setExpanded] = useState<Section>(open === "sms" || open === "savingsMail" ? open : "payments");
   useEffect(() => {
-    if (open === "sms") setExpanded("sms");
+    if (open === "sms" || open === "savingsMail") setExpanded(open);
   }, [open, at]);
   const toggle = (section: Section) => setExpanded(expanded === section ? "" : section);
 
@@ -86,7 +86,7 @@ export default function Config() {
           <Accordion title="Bank SMS (automatic)" open={expanded === "sms"} onToggle={() => toggle("sms")}>
             <SmsCaptureSection />
           </Accordion>
-          <Accordion title="Savings by email" open={expanded === "savingsMail"} onToggle={() => toggle("savingsMail")}>
+          <Accordion title="Statements by email" open={expanded === "savingsMail"} onToggle={() => toggle("savingsMail")}>
             <SavingsMailSection />
           </Accordion>
           <Accordion title="Monthly template" open={expanded === "template"} onToggle={() => toggle("template")}>

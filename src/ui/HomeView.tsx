@@ -23,6 +23,7 @@ import { Button, Chip } from "./forms";
 import { GroupCard } from "./GroupCard";
 import { MonthSetupBar } from "./MonthSetupBar";
 import { SmsProblemBar } from "./SmsProblemBar";
+import { StatementMailBar } from "./StatementMailBar";
 import { TrainAlarmBar } from "./TrainAlarmBar";
 import { RowDivider, TransactionRow } from "./TransactionRow";
 import { useAddClearance } from "./AddMenu";
@@ -174,6 +175,7 @@ export function HomeView({ groupId, groupBar }: { groupId: string; groupBar?: Gr
         </View>
 
         {homeScreen ? <SmsProblemBar /> : null}
+        {homeScreen ? <StatementMailBar /> : null}
         {homeScreen ? <MonthSetupBar /> : null}
         {homeScreen ? <TrainAlarmBar /> : null}
 

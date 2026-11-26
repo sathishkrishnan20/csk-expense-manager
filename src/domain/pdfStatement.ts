@@ -6,12 +6,13 @@
 // bank may work too.
 import {
   buildDedupeKey,
-  inferPaymentMethod,
+  joinWrappedNarration,
   parseAmountPaise,
   parseDate,
   parseUpiNarration,
   type ParsedTransaction,
 } from "./statementParser";
+import { isDownloadStatement, parseDownloadStatement } from "./pdfDownloadStatement";
 
 export interface PdfTextItem {
   text: string;
@@ -148,7 +149,12 @@ function assignLines(lineYs: number[], anchorYs: number[]): number[] {
   return owner;
 }
 
+// Whether a PDF has a bank statement's table in either layout (to tell it from a savings statement that arrived by email).
+export const isBankStatementPdf = (pages: PdfTextItem[][]): boolean =>
+  isDownloadStatement(pages) || pages.some((p) => toRows(p).some((r) => findColumns(r) !== null));
+
 export function parseStatementPdf(pages: PdfTextItem[][]): PdfStatementResult {
+  if (isDownloadStatement(pages)) return parseDownloadStatement(pages);
   const warnings: string[] = [];
   const anchors: Anchor[] = [];
   let columns: Columns | null = null;
@@ -230,7 +236,7 @@ export function parseStatementPdf(pages: PdfTextItem[][]): PdfStatementResult {
   const checked: { date: string; deposit: number; withdrawal: number; balance: number | null }[] = [];
 
   for (const [index, a] of anchors.entries()) {
-    const narration = a.narration.map((l) => narrationText(l, c)).join(" ").replace(/\s+/g, " ").trim();
+    const narration = joinWrappedNarration(a.narration.map((l) => narrationText(l, c)));
     const noMovement = a.deposit === null && a.withdrawal === null;
     if (noMovement && index === 0 && /^(b\/f|brought forward|opening balance)/i.test(narration)) {
       opening = a.balance;

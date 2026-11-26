@@ -33,6 +33,10 @@ CREATE TABLE ${ifNotExists ? "IF NOT EXISTS " : ""}${name} (
   group_id       TEXT NOT NULL DEFAULT 'main',
   -- the group this entry was used to create ("Create a group for this entry"), if any
   created_group_id TEXT,
+  -- 1 on a deleted bank row the owner said not to add back, so an import does not ask about it again (version 25)
+  restore_declined INTEGER NOT NULL DEFAULT 0,
+  -- on a statement row held as a possible duplicate (status DELETED until the owner answers): the entry it looks like (version 26)
+  held_for       TEXT,
   created_at     TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at     TEXT NOT NULL DEFAULT (datetime('now'))
 );`;
@@ -40,7 +44,7 @@ CREATE TABLE ${ifNotExists ? "IF NOT EXISTS " : ""}${name} (
 const COLUMNS = [
   "id", "dedupe_key", "source", "status", "txn_date", "direction", "amount_paise", "balance_paise", "category", "subcategory", "payee",
   "payment_method", "description", "narration", "vpa", "note", "payee_bank", "upi_ref", "classified_by", "ai_attempts", "group_id",
-  "created_group_id", "created_at", "updated_at",
+  "created_group_id", "restore_declined", "held_for", "created_at", "updated_at",
 ].join(", ");
 
 // True when this table's CREATE statement (from sqlite_master) is from before version 17 and has to be rebuilt: it lacks the new source

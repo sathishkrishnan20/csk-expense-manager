@@ -2,6 +2,7 @@ import type { SQLiteDatabase } from "expo-sqlite";
 import type { ImportedTransaction, TransactionStore } from "../import/importStatement";
 import { inferPaymentMethod } from "../domain/statementParser";
 import { scopeStore, type KeyedStore } from "../import/scopedStore";
+import { groupByBankKey, pickCopy, type StoredCopy } from "../import/storedCopies";
 import type { ReclassifyCandidate } from "../import/reclassify";
 import type { Classification, Direction } from "../domain/taxonomy";
 import { FALLBACK, type Suggestion } from "../domain/masterData";
@@ -35,7 +36,7 @@ export interface TransactionRecord {
 
 export interface TransactionInput {
   createdGroupId?: string | null;
-  groupId: string; // which group a new row goes into; an edit never moves a row
+  groupId: string; // which group a new row goes into; an edit never moves a row (moveTransactions does)
   txnDate: string;
   direction: Direction;
   amountPaise: number;
@@ -392,81 +393,90 @@ export async function listChatEntries(scope: string | GroupScope, range: DateRan
 
 const KEY_CHUNK = 500;
 
-// Puts deleted bank rows back after the owner confirmed it. Returns how many came back and which
-// of them the AI may categorise again (not the ones whose category the owner chose by hand).
-export async function restoreDeleted(dedupeKeys: string[]): Promise<{ restored: number; reclassifiable: Set<string> }> {
+// Every stored row of these bank keys, in any group, deleted ones included. Which key a row has is worked out in code
+// (import/storedCopies.ts), because a stored key may have a group in front.
+async function loadCopies(db: SQLiteDatabase, bankKeys: string[]): Promise<Map<string, StoredCopy[]>> {
+  const rows = await db.getAllAsync<{ id: string; dedupe_key: string; group_id: string; status: string; held_for: string | null; restore_declined: number; from_sms: number }>(
+    // from_sms: from an import with a UPI reference, but none of what a statement row always has (narration, balance).
+    `SELECT id, dedupe_key, group_id, status, held_for, restore_declined,
+            (source IN ('import', 'sms') AND balance_paise IS NULL AND COALESCE(narration, '') = '' AND upi_ref IS NOT NULL) AS from_sms
+     FROM transactions WHERE dedupe_key IS NOT NULL ORDER BY rowid`,
+  );
+  return groupByBankKey(
+    rows.map((r) => ({
+      id: r.id,
+      storedKey: r.dedupe_key,
+      groupId: r.group_id,
+      deleted: r.status === "DELETED" && r.held_for === null,
+      declined: r.restore_declined === 1,
+      fromSms: r.from_sms === 1,
+    })),
+    bankKeys,
+  );
+}
+
+// Puts deleted bank rows back after the owner approved it, into the group the statement was imported into (the row may have been
+// deleted from another group, or with its group). Returns how many came back, and the row id of each key the AI may categorise
+// again (not the ones whose category the owner chose by hand).
+export async function restoreDeleted(bankKeys: string[], groupId: string): Promise<{ restored: number; reclassifiable: Map<string, string> }> {
   const db = await getDb();
   let restored = 0;
-  const reclassifiable = new Set<string>();
+  const reclassifiable = new Map<string, string>();
   await inTransaction(db, async (txn) => {
-    for (let i = 0; i < dedupeKeys.length; i += KEY_CHUNK) {
-      const chunk = dedupeKeys.slice(i, i + KEY_CHUNK);
+    for (const [bankKey, copies] of await loadCopies(txn, bankKeys)) {
+      if (copies.some((c) => !c.deleted)) continue; // it is there already
+      const copy = pickCopy(copies, groupId)!;
       const r = await txn.runAsync(
-        `UPDATE transactions SET status = 'ACTIVE', updated_at = datetime('now')
-         WHERE status = 'DELETED' AND dedupe_key IN (${chunk.map(() => "?").join(",")})`,
-        chunk,
+        `UPDATE transactions SET status = 'ACTIVE', group_id = ?, restore_declined = 0, updated_at = datetime('now')
+         WHERE id = ? AND status = 'DELETED'`,
+        [groupId, copy.id],
       );
       restored += r.changes;
-
-      const rows = await txn.getAllAsync<{ dedupe_key: string }>(
-        `SELECT dedupe_key FROM transactions
-         WHERE status = 'ACTIVE' AND classified_by != 'manual' AND dedupe_key IN (${chunk.map(() => "?").join(",")})`,
-        chunk,
-      );
-      for (const row of rows) reclassifiable.add(row.dedupe_key);
+      const row = await txn.getFirstAsync<{ classified_by: string }>("SELECT classified_by FROM transactions WHERE id = ?", [copy.id]);
+      if (r.changes > 0 && row && row.classified_by !== "manual") reclassifiable.set(bankKey, copy.id);
     }
   });
   return { restored, reclassifiable };
 }
 
-// Bank rows from a statement. existingKeys includes soft-deleted rows on purpose. The keys it sees are
-// already scoped to the group (see scopeStore), and the scoped key is also the row's id.
+// The owner said no to adding these back: a later import leaves them out without asking.
+export async function declineRestore(bankKeys: string[]): Promise<void> {
+  const db = await getDb();
+  await inTransaction(db, async (txn) => {
+    for (const copies of (await loadCopies(txn, bankKeys)).values()) {
+      for (const copy of copies) {
+        await txn.runAsync("UPDATE transactions SET restore_declined = 1, updated_at = datetime('now') WHERE id = ? AND status = 'DELETED'", [copy.id]);
+      }
+    }
+  });
+}
+
+// Moves entries to another open group. The bank key stays as it was, and imports look in every group, so a moved
+// entry is not added again.
+export async function moveTransactions(ids: string[], groupId: string): Promise<number> {
+  const db = await getDb();
+  let moved = 0;
+  await inTransaction(db, async (txn) => {
+    const target = await txn.getFirstAsync<{ id: string }>("SELECT id FROM expense_groups WHERE id = ? AND status = 'ACTIVE'", [groupId]);
+    if (!target) throw new Error("That group is not open any more.");
+    for (let i = 0; i < ids.length; i += KEY_CHUNK) {
+      const chunk = ids.slice(i, i + KEY_CHUNK);
+      const r = await txn.runAsync(
+        `UPDATE transactions SET group_id = ?, updated_at = datetime('now')
+         WHERE status = 'ACTIVE' AND group_id != ? AND id IN (${chunk.map(() => "?").join(",")})`,
+        [groupId, groupId, ...chunk],
+      );
+      moved += r.changes;
+    }
+  });
+  return moved;
+}
+
+// Bank rows from a statement. Deleted rows count as stored on purpose. Lookups cover every group (see scopeStore);
+// a new row's scoped key is also its id.
 const keyedSqliteStore: KeyedStore = {
-  async existingKeys(keys) {
-    const db = await getDb();
-    const found = new Set<string>();
-    for (let i = 0; i < keys.length; i += KEY_CHUNK) {
-      const chunk = keys.slice(i, i + KEY_CHUNK);
-      const placeholders = chunk.map(() => "?").join(",");
-      const rows = await db.getAllAsync<{ dedupe_key: string }>(
-        `SELECT dedupe_key FROM transactions WHERE dedupe_key IN (${placeholders})`,
-        chunk,
-      );
-      for (const row of rows) found.add(row.dedupe_key);
-    }
-    return found;
-  },
-
-  async deletedKeys(keys) {
-    const db = await getDb();
-    const found = new Set<string>();
-    for (let i = 0; i < keys.length; i += KEY_CHUNK) {
-      const chunk = keys.slice(i, i + KEY_CHUNK);
-      const placeholders = chunk.map(() => "?").join(",");
-      const rows = await db.getAllAsync<{ dedupe_key: string }>(
-        `SELECT dedupe_key FROM transactions WHERE status = 'DELETED' AND dedupe_key IN (${placeholders})`,
-        chunk,
-      );
-      for (const row of rows) found.add(row.dedupe_key);
-    }
-    return found;
-  },
-
-  // Entries added from a bank SMS: from an import, with a UPI reference, but none of what a statement row always has (narration, balance).
-  async smsKeys(keys) {
-    const db = await getDb();
-    const found = new Set<string>();
-    for (let i = 0; i < keys.length; i += KEY_CHUNK) {
-      const chunk = keys.slice(i, i + KEY_CHUNK);
-      const rows = await db.getAllAsync<{ dedupe_key: string }>(
-        `SELECT dedupe_key FROM transactions
-         WHERE status = 'ACTIVE' AND source IN ('import', 'sms') AND balance_paise IS NULL AND COALESCE(narration, '') = ''
-           AND upi_ref IS NOT NULL AND dedupe_key IN (${chunk.map(() => "?").join(",")})`,
-        chunk,
-      );
-      for (const row of rows) found.add(row.dedupe_key);
-    }
-    return found;
+  async copies(bankKeys) {
+    return loadCopies(await getDb(), bankKeys);
   },
 
   // The statement's details for those entries. The category is not touched here. The payee is replaced only when the SMS's (usually
@@ -525,14 +535,16 @@ const keyedSqliteStore: KeyedStore = {
         const outcome = aiAttemptOutcome(0, couldNotPlace(r));
         const inserted = await txn.runAsync(
           `INSERT OR IGNORE INTO transactions
-             (id, dedupe_key, group_id, source, txn_date, direction, amount_paise, balance_paise, category, subcategory,
+             (id, dedupe_key, group_id, source, status, held_for, txn_date, direction, amount_paise, balance_paise, category, subcategory,
               payee, payment_method, description, narration, vpa, note, payee_bank, upi_ref, classified_by, ai_attempts)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             r.dedupeKey,
             r.dedupeKey,
             groupId,
             source,
+            r.heldFor ? "DELETED" : "ACTIVE",
+            r.heldFor ?? null,
             r.txnDate,
             r.direction,
             r.amountPaise,
@@ -551,7 +563,7 @@ const keyedSqliteStore: KeyedStore = {
             outcome.attempts,
           ],
         );
-        if (inserted.changes > 0) saved.push({ id: r.dedupeKey, suggestion: r.suggestion });
+        if (inserted.changes > 0 && !r.heldFor) saved.push({ id: r.dedupeKey, suggestion: r.suggestion });
       }
     });
     // Where the AI thinks the rows it could not place belong, for the suggestions screen (memory only).
@@ -561,7 +573,12 @@ const keyedSqliteStore: KeyedStore = {
 
 // The importer's store for one group: every row of the file goes into that group.
 // `source` is how the rows inserted through this store came in: a statement import by default, "sms" for the automatic bank SMS route.
-export const createSqliteStore = (groupId: string, source: TransactionSource = "import"): TransactionStore => scopeStore(keyedSqliteStore, groupId, source);
+// `holds` (bank key -> entry id) saves those rows as possible duplicates instead of counting them (db/heldTransactions.ts).
+export const createSqliteStore = (groupId: string, source: TransactionSource = "import", holds?: ReadonlyMap<string, string>): TransactionStore => {
+  const store = scopeStore(keyedSqliteStore, groupId, source);
+  if (!holds || holds.size === 0) return store;
+  return { ...store, insert: (rows) => store.insert(rows.map((r) => ({ ...r, heldFor: holds.get(r.dedupeKey) }))) };
+};
 
 // The AI answered with the fallback (a debit or a credit); counts as one failed attempt.
 const couldNotPlace = (c: Classification): boolean => c.category === FALLBACK.category && c.subcategory === FALLBACK.subcategory;

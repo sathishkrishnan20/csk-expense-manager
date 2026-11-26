@@ -35,6 +35,8 @@ const tx = (over: Partial<BackupTransaction> = {}): BackupTransaction => ({
   classifiedBy: "gemini-3.5-flash-lite",
   groupId: "main",
   createdGroupId: null,
+  restoreDeclined: false,
+  heldFor: null,
   createdAt: "2026-10-25 06:00:00",
   updatedAt: "2026-10-25 06:00:00",
   ...over,
@@ -566,7 +568,7 @@ test("the source of an entry survives a backup, and a Source in a file is read a
   // A file edited by hand: an unknown word is read as manual, never as a source the app does not have.
   const edited = text.replace(",Sms,", ",Whatever,");
   assert.equal(parseBackup(edited).backup.transactions[0].source, "manual");
-  assert.equal(BACKUP_VERSION, 10);
+  assert.equal(BACKUP_VERSION, 12);
 });
 
 // ---- For, Item, the two lists and exchanges (version 7)
@@ -741,4 +743,11 @@ test("template: a file without the template blocks restores with no template, an
   sample.groups[0] = { ...sample.groups[0], name: "" };
   const read = parseBackup(serializeBackup(backup({ monthTemplate: sample })));
   assert.deepEqual([read.backup.monthTemplate.groups.length, read.backup.monthTemplate.lines.length, read.skipped], [1, 2, 2]);
+});
+
+test("a \"don't add it back\" answer survives CSV and JSON", () => {
+  const original = backup({ transactions: [tx({ status: "DELETED", restoreDeclined: true, heldFor: "m-abc" })] });
+  assert.equal(parseBackup(serializeBackup(original)).backup.transactions[0].restoreDeclined, true);
+  assert.equal(parseBackup(JSON.stringify(original)).backup.transactions[0].restoreDeclined, true);
+  assert.equal(parseBackup(serializeBackup(original)).backup.transactions[0].heldFor, "m-abc");
 });

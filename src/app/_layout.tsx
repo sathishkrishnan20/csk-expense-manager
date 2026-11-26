@@ -17,6 +17,7 @@ import { cleanUpOldChats } from "../db/chatHistory";
 import { getDb } from "../db/database";
 import { listenForPhoneMessages } from "../import/phoneInbox";
 import { pullSms } from "../import/smsCapture";
+import { autoPullStatements } from "../import/savingsMail";
 import { AppDrawer } from "../ui/AppDrawer";
 import { Sidebar } from "../ui/Sidebar";
 import { T } from "../ui/Text";
@@ -67,6 +68,16 @@ export default function RootLayout() {
       subscription.remove();
       stopListening();
     };
+  }, [dbReady]);
+
+  // Statements that arrived by email (Config > Statements by email) are collected the same way, at most every few minutes.
+  useEffect(() => {
+    if (!dbReady) return;
+    autoPullStatements().catch(() => {});
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") autoPullStatements().catch(() => {});
+    });
+    return () => subscription.remove();
   }, [dbReady]);
 
   if (dbError) {

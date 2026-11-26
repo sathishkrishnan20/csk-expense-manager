@@ -7,14 +7,14 @@ import { resolveHomeGroupId } from "../db/homeGroup";
 import { MAIN_GROUP_ID, type Group } from "../domain/groups";
 import type { ImportSummary } from "../import/importStatement";
 import { formatLongDate, formatRupees } from "../domain/format";
-import { MissingApiKeyError, restoreDeletedRows, runImport } from "../import/services";
+import { MissingApiKeyError, declineRestoreRows, restoreDeletedRows, runImport } from "../import/services";
 import { suggestionCount, unsuggestedCount } from "../import/suggestionStore";
 import type { PickedFile } from "../platform/files";
 import { PdfPasswordError } from "../pdf/errors";
 import { ActiveAiLine } from "../ui/ActiveAi";
 import { AppHeader } from "../ui/Header";
 import { T } from "../ui/Text";
-import { Button, SelectField } from "../ui/forms";
+import { Button, SelectField, TextButton } from "../ui/forms";
 import { UnlockGate } from "../ui/UnlockGate";
 import { colors, shadow } from "../ui/theme";
 
@@ -39,7 +39,10 @@ export default function ImportStatement() {
   const groupTouched = useRef(false);
   // A statement shared to the app waits here until the owner taps Import, so the group can be chosen first.
   const [sharedPending, setSharedPending] = useState<string | null>(null);
-  const [importedInto, setImportedInto] = useState("");
+  // Where the last import went; "Import into" can be changed afterwards, and the answers below the summary must not follow it.
+  const [importedInto, setImportedInto] = useState({ id: MAIN_GROUP_ID, name: "Main" });
+  // Every group's name, closed ones too, for saying where skipped rows are.
+  const [groupNames, setGroupNames] = useState<ReadonlyMap<string, string>>(new Map());
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState("");
   const [summary, setSummary] = useState<ImportSummary | null>(null);
@@ -51,7 +54,9 @@ export default function ImportStatement() {
     let alive = true;
     if (!group) resolveHomeGroupId().then((id) => alive && !groupTouched.current && setGroupId(id));
     listGroupsWithBalances().then((all) => {
-      if (alive) setGroups(all.filter((g) => g.status === "ACTIVE" || g.id === groupId));
+      if (!alive) return;
+      setGroups(all.filter((g) => g.status === "ACTIVE" || g.id === groupId));
+      setGroupNames(new Map(all.map((g) => [g.id, g.name])));
     });
     return () => {
       alive = false;
@@ -63,7 +68,7 @@ export default function ImportStatement() {
   const start = async (file: PickedFile) => {
     setBusy(true);
     try {
-      setImportedInto(groupName);
+      setImportedInto({ id: groupId, name: groupName });
       const done = await runImport(file, setProgress, groupId);
       setSummary(done);
       // A shared file that did not finish stays, so it can be tried again.
@@ -107,7 +112,7 @@ export default function ImportStatement() {
     setError(null);
     setBusy(true);
     try {
-      const r = await restoreDeletedRows(summary.deletedEarlier, setProgress, groupId);
+      const r = await restoreDeletedRows(summary.deletedEarlier, setProgress, importedInto.id);
       const parts = [`${r.restored} deleted transaction${r.restored === 1 ? "" : "s"} added back`];
       if (r.summary) {
         parts.push(`${r.summary.moved} categorised, ${r.summary.stillUncategorised} still uncategorised`);
@@ -125,13 +130,31 @@ export default function ImportStatement() {
     }
   };
 
+  const decline = async () => {
+    if (!summary) return;
+    setError(null);
+    setBusy(true);
+    try {
+      await declineRestoreRows(summary.deletedEarlier);
+      const n = summary.deletedEarlier.length;
+      setRestoreNote(`${n === 1 ? "It was" : "They were"} not added. Importing again will not ask about ${n === 1 ? "it" : "them"}.`);
+      setSummary({ ...summary, deletedEarlier: [], leftOut: summary.leftOut + n });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const skippedWhere = (summary?.alreadyIn ?? []).map((g) => `${g.count} in ${groupNames.get(g.groupId) ?? "another group"}`).join(", ");
+
   return (
     <View style={styles.page}>
       <AppHeader title="Import Statement" onBack={() => router.back()} />
       <ScrollView contentContainerStyle={styles.body}>
         <T style={styles.text}>
           {
-            "Choose the CSV, Excel (.xls, .xlsx) or PDF statement from your bank, or share it to this app from Mail or Files. For a locked PDF, save its password first under Config > Statement passwords. New transactions are categorised with AI from their UPI notes, using your own categories (anything that does not fit goes to Others : Uncategorised). Rows you have already imported into the same group are skipped. Every row in the file goes into the group chosen below."
+            "Choose the CSV, Excel (.xls, .xlsx) or PDF statement from your bank, or share it to this app from Mail or Files. For a locked PDF, save its password first under Config > Statement passwords. New transactions are categorised with AI from their UPI notes, using your own categories (anything that does not fit goes to Others : Uncategorised). A transaction that is already in any group is skipped, so it is never in two groups. Every new row in the file goes into the group chosen below."
           }
         </T>
 
@@ -179,9 +202,13 @@ export default function ImportStatement() {
           <View style={styles.card}>
             <T weight="bold">{summary.error ? "Import stopped" : "Import finished"}</T>
             <T style={styles.text}>
-              New transactions saved: {summary.imported} (into {importedInto})
+              New transactions saved: {summary.imported} (into {importedInto.name})
             </T>
-            <T style={styles.text}>Already imported (skipped): {summary.alreadyStored}</T>
+            <T style={styles.text}>
+              Already imported (skipped): {summary.alreadyStored}
+              {skippedWhere ? ` — ${skippedWhere}` : ""}
+            </T>
+            {summary.leftOut > 0 ? <T style={styles.text}>Deleted earlier and left out, as you chose: {summary.leftOut}</T> : null}
             {summary.enriched > 0 ? (
               <T style={styles.text}>
                 Filled in from this statement: {summary.enriched} payment{summary.enriched === 1 ? "" : "s"} that came from a bank SMS (full name, UPI note, balance)
@@ -192,7 +219,7 @@ export default function ImportStatement() {
               <View style={styles.deleted}>
                 <T weight="medium" style={styles.text}>
                   {summary.deletedEarlier.length} transaction{summary.deletedEarlier.length === 1 ? " in this file was" : "s in this file were"}{" "}
-                  deleted by you earlier, so {summary.deletedEarlier.length === 1 ? "it was" : "they were"} not added again:
+                  deleted by you earlier. Add {summary.deletedEarlier.length === 1 ? "it" : "them"} to {importedInto.name}?
                 </T>
                 {summary.deletedEarlier.slice(0, 5).map((r) => (
                   <T key={r.dedupeKey} style={styles.small} numberOfLines={1}>
@@ -207,6 +234,7 @@ export default function ImportStatement() {
                   onPress={restore}
                   disabled={busy}
                 />
+                <TextButton label="Don't add, don't ask again" onPress={() => !busy && void decline()} />
                 <T style={styles.small}>
                   Uses your selected AI to categorise afresh. A category you chose by hand is kept.
                 </T>
@@ -253,10 +281,10 @@ export default function ImportStatement() {
               </View>
             ) : null}
             <View style={styles.cardAction}>
-              {groupId === MAIN_GROUP_ID ? (
+              {importedInto.id === MAIN_GROUP_ID ? (
                 <Button label="Continue to Home" onPress={() => router.navigate("/")} />
               ) : (
-                <Button label={`Open ${importedInto}`} onPress={() => router.replace(`/groups/${groupId}`)} />
+                <Button label={`Open ${importedInto.name}`} onPress={() => router.replace(`/groups/${importedInto.id}`)} />
               )}
             </View>
           </View>

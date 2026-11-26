@@ -151,7 +151,7 @@ export async function deleteGroup(id: string): Promise<void> {
     const ids = await subtreeIds(txn, id);
     const marks = ids.map(() => "?").join(",");
     await txn.runAsync(
-      `UPDATE transactions SET status = 'DELETED', updated_at = datetime('now') WHERE group_id IN (${marks})`,
+      `UPDATE transactions SET status = 'DELETED', held_for = NULL, updated_at = datetime('now') WHERE group_id IN (${marks})`,
       ids,
     );
     await txn.runAsync(

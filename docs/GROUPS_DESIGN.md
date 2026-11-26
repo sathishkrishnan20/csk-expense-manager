@@ -5,7 +5,8 @@ Status: **implemented, not yet run in the app** (typecheck and unit tests only).
 - Duplicate is a full screen (`src/app/duplicate.tsx`), not a dialog, so the date and group pickers are not nested modals. The target group is a
   plain "Into group" field, preset to the rows' own group, rather than a "Change" link. Rows are handed over through `src/ui/pendingDuplicate.ts`.
 - The scoped-key logic is `src/import/scopedStore.ts` (`scopeStore`), a wrapper around a keyed SQLite store, so it is unit tested without SQLite.
-- Not built: moving existing rows into a group (phase 2's "move selected"), and the "Reopen and import" prompt (importing into a closed group just works).
+- Not built: the "Reopen and import" prompt (importing into a closed group just works). Moving rows was added later as select, then Move (no group field on the edit form).
+- Changed later: a payment is kept in one group only, so 3.3 and the "Same file imported into two groups" case below no longer hold (see ARCHITECTURE.md).
 - A group is used exactly like Main, not through a separate detail screen. Home, Transactions and Charts are shared views taking a `groupId`
   (`src/ui/HomeView.tsx`, `TransactionsView.tsx`, `ChartsView.tsx`); a group has its own bottom tabs (`src/app/groups/[id]/`: Overview,
   Transactions, Charts, and a Main tab to go back) with the same + menu (Credit, Debit, Import), which adds to the group you are in. Income and

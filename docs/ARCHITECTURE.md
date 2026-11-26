@@ -233,7 +233,8 @@ entry's own category picker with a Save button, and Re-classify / import results
 Both the suggestion cards and those entries use `src/ui/CategoryPicker.tsx`: Category and Sub Category dropdowns over the owner's list, each ending in "+ Add new" (a box to type a name not in the list); an AI idea that is not in the list starts in that typing mode.
 
 **PDF statements** (import, on the device). A PDF statement is read with `pdfjs-dist` 3.11 (legacy
-CommonJS build; version pinned) in `src/pdf/readPdf.ts`: it opens the file with each saved password in
+CommonJS build; version pinned) in `src/pdf/readPdf.ts` (two layouts: the emailed statement, described next, and the net banking
+download, `src/domain/pdfDownloadStatement.ts`, see **Downloaded PDF and emailed statements** below): it opens the file with each saved password in
 turn (`PdfPasswordError` says "needed" or "wrong"), then returns every piece of text with its x/y position.
 `src/pdf/polyfills.ts` adds the four things React Native's engine lacks (`DOMException`,
 `Promise.withResolvers`, `structuredClone`, `ReadableStream`); `metro.config.js` maps pdf.js's Node-only
@@ -312,14 +313,20 @@ you are in. Totals are per group and `groupId` is a **required** parameter of th
 site is a type error. (Balances now roll up through the group tree, see "Groups inside groups" below; the original
 design had no combined total.) **Importing goes into a chosen group**: the
 Import screen has an "Import into" picker (a group's own Import button presets it) and every row of the file goes
-there, whatever it is. The importer itself is unchanged; `src/import/scopedStore.ts` wraps the store so the dedupe
-key (which is also the row id) is `<groupId>|<bankKey>` for a group and the plain bank key for Main, so existing
-data is untouched and the same file can be imported into Main and a group without colliding. The key is fixed at
-import time. `scopedKey` is in `src/domain/groups.ts`; the CSV backup derives the UPI reference from a key with or
+there, whatever it is. **A payment is in one group only.** `src/import/scopedStore.ts` wraps the store: a new row's dedupe
+key (also its row id) is `<groupId>|<bankKey>` for a group and the plain bank key for Main, but lookups compare the bank key
+inside every stored key (`bankKeyOf`, `src/import/storedCopies.ts`), so a statement or bank SMS skips what any group already
+holds, and the import summary says where. The key is fixed at import time and does not say where the row is now (`group_id`
+does). A deleted row is offered back in the import summary and, on approval, restored into the group being imported into; "Don't
+add, don't ask again" sets `transactions.restore_declined` (schema version 25, in the backup as `Restore Declined`, backup
+version 11) and later imports leave it out silently. Data from before this rule may hold a payment in two groups; nothing
+removes those. **Moving**: select rows in Transactions, then Move (`src/ui/MoveSheet.tsx`, rules in
+`src/domain/moveTransactions.ts`, `moveTransactions` in `src/db/transactions.ts`). There is deliberately no group field on the
+edit form. `scopedKey` is in `src/domain/groups.ts`; the CSV backup derives the UPI reference from a key with or
 without that prefix. Migration: `ALTER TABLE ... ADD COLUMN group_id` guarded by `pragma_table_info`, and the index
 on `group_id` is created after it (not in `SCHEMA`, which also runs on old databases). Backup version 2 adds a
 `Group Id` column and a Groups block; version 1 files restore into Main, and a transaction whose group is missing
-from the file falls back to Main. Not built: moving existing rows to another group, and a "Reopen and import"
+from the file falls back to Main. Not built: a "Reopen and import"
 prompt (importing into a closed group simply works).
 
 **Groups inside groups and pinning** (schema version 9). `expense_groups` gains `parent_id` (the group it sits under; null for
@@ -520,7 +527,17 @@ from the text), `src/rates/navApi.ts` + `navRefresh.ts` (live NAV), `src/chat/ca
   brackets under it, units x the NAV used, and the gain with its percentage (`gainOf` / `gainText`). Each group ends with a Total row (funds: invested; NPS: contributed and the statement's return; PF: only with
   more than one account). The monthly list is still one total per kind per month, with no per-fund history. PF rows carry no "estimated" tag (the owner asked for none). The layout was modelled on a
   broker app's holdings screen the owner liked; the colours are the app's own (`colors.income`, `colors.expense`).
-- **Statements by email** (Config > Savings by email; `server/src/mail.ts`, `src/domain/savingsMail.ts`, `src/settings/savingsMail.ts`, `src/cloud/savingsMail.ts`, `src/import/savingsMail.ts` +
+- **Downloaded PDF and emailed statements** (schema version 26, backup version 12). The ICICI download PDF has a three-line header on every page, a name line above
+  each transaction's date line, no opening balance and no TOTAL row, and a legend after "Sincerly,": `parseDownloadStatement` trusts it only if serial numbers run
+  without a gap and each balance follows the last (checked on the owner's November file against the Excel: 147 rows). Both PDF readers put back a UPI number split
+  by a line wrap (`joinWrappedNarration`). Rows without a UPI number are matched on date, direction, amount, balance and the description without spaces, one
+  being the start of the other (`groupByBankKey`). **A bank statement by email** uses the same inbox as the CAS (no Worker change): `pullSavingsMail` reads each
+  PDF once and `isBankStatementPdf` sends it to `src/import/bankMailImport.ts`, which saves into the Bank SMS group, leaves out deleted rows, falls back to
+  Uncategorised without an AI, and holds possible duplicates of entries that have no bank key (`findPossibleDuplicates`: same direction and amount, within 3
+  days, not cash). A held row is status DELETED with `held_for` = that entry's id; imports treat it as there; `src/app/held.tsx` answers it. Collected on app
+  open and foreground, at most every 10 minutes, iOS and Android only (web: the Check button). Not verified: a real Gmail forward of a bank email, the bank's
+  automatic monthly e-statement (only a requested one was seen), and NEFT, IMPS or charge rows in the downloaded PDF.
+- **Statements by email** (Config > Statements by email; `server/src/mail.ts`, `src/domain/savingsMail.ts`, `src/settings/savingsMail.ts`, `src/cloud/savingsMail.ts`, `src/import/savingsMail.ts` +
   `savingsMailCollect.ts`, `src/ui/SavingsMailSection.tsx`). The backup Worker also has an `email()` handler: Cloudflare Email Routing (a catch-all rule "Send to a Worker") hands it a message sent to
   `savings-<32 hex>@<owner's domain>`; **the 32 hex characters, made on the phone and kept in the Keychain, are the only secret** (the Worker refuses any other address). It parses the MIME with `postal-mime`,
   keeps each PDF attachment (<= 4 MB, <= 5 per email, <= 30 waiting per address, 30 days) in the same KV as `mail:<token>:<id>` with the details in the key's metadata, and passes any email without a PDF

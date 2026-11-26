@@ -4,6 +4,7 @@ import { isMfCas, parseMfCas } from "../domain/mfCas";
 import { isNpsStatement, parseNpsStatement } from "../domain/npsStatement";
 import { isPfPassbook, parsePfPassbook } from "../domain/pfPassbook";
 import { pdfLines } from "../domain/pdfLines";
+import type { PdfTextItem } from "../domain/pdfStatement";
 import { readPickedBytes, type PickedFile } from "../platform/files";
 import { statementPasswordValues } from "../settings/statementPasswords";
 
@@ -22,12 +23,20 @@ export async function importSavingsFile(file: PickedFile, onProgress: (message: 
 
 // The same, for a PDF that is already in memory (one collected from the savings inbox).
 export async function importSavingsBytes(bytes: Uint8Array, onProgress: (message: string) => void): Promise<ImportReport> {
+  return importSavingsPages(await readPdfBytes(bytes, await statementPasswordValues(), onProgress), onProgress);
+}
+
+export async function readPdfBytes(bytes: Uint8Array, passwords: string[], onProgress: (message: string) => void): Promise<PdfTextItem[][]> {
   if (!isPdf(bytes)) throw new SavingsImportError("Choose the PDF statement: the EPF passbook, the NPS statement or the mutual fund CAS.");
 
   onProgress("Reading the PDF…");
   // Loaded only now, so the PDF reader costs nothing until a statement is imported.
   const { readPdfPages } = await import("../pdf/readPdf");
-  const lines = pdfLines(await readPdfPages(bytes, await statementPasswordValues()));
+  return readPdfPages(bytes, passwords);
+}
+
+export async function importSavingsPages(pages: PdfTextItem[][], onProgress: (message: string) => void): Promise<ImportReport> {
+  const lines = pdfLines(pages);
 
   if (isPfPassbook(lines)) {
     onProgress("Saving the PF passbook…");

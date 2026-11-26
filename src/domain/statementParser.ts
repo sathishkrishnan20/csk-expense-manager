@@ -106,6 +106,21 @@ export function parseUpiNarration(narration: string): UpiFields {
   };
 }
 
+// A PDF wraps a long description over several lines, and a wrap can fall inside the 12-digit UPI number ("6000" / "00000009"). The lines
+// are joined with a space (right for most wraps), then a number broken that way is put back together, because it is what the payment
+// is recognised by.
+export function joinWrappedNarration(lines: readonly string[]): string {
+  return lines
+    .map((l) => l.trim())
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/\/ ?(\d[\d ]{10,}\d) ?(?=\/)/g, (found, digits: string) => {
+      const ref = digits.replace(/ /g, "");
+      return ref.length === 12 ? `/${ref}` : found;
+    });
+}
+
 // Only UPI is recognised from the narration; other rows are left blank for the
 // user to fill in rather than guessed.
 export function inferPaymentMethod(narration: string): string | null {

@@ -47,7 +47,7 @@ export default function SavingsScreen() {
         try {
           await addDueEstimates();
           await reload();
-          // Statements that arrived by email (Config > Savings by email) are collected and imported each time the page opens.
+          // Statements that arrived by email (Config > Statements by email) are collected and imported each time the page opens.
           const mail = await pullSavingsMail();
           if (alive.current && (mail.reports.length > 0 || mail.errors.length > 0)) {
             setMessages([...mail.reports.flatMap(describeImport), ...mail.errors.map((e) => `Email: ${e}`)]);

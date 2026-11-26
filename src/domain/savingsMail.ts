@@ -23,7 +23,7 @@ export function settingsFromAddress(address: string): SavingsMailSettings | null
 }
 
 // The domain fixed for this build (EXPO_PUBLIC_SAVINGS_MAIL_DOMAIN in .env), lower case, or null when none is set or it is not a domain name. When it is set, the
-// Savings by email screen shows it read-only instead of asking for one.
+// Statements by email screen shows it read-only instead of asking for one.
 export const fixedDomain = (value: string | undefined): string | null => (value !== undefined && isDomain(value) ? value.trim().toLowerCase() : null);
 
 export type ExistingAddress = { ok: true; settings: SavingsMailSettings } | { ok: false; problem: string };

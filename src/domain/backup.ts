@@ -52,7 +52,9 @@ const LEGACY_BACKUP_FORMAT = "expense-manager-backup";
 // 8: journeys can be booked, with an optional PNR.
 // 9: Savings (mutual fund, NPS and PF figures, the PF accounts and the units of each fund and NPS scheme).
 // 10: the monthly template (its groups, their entries, and which month each group was set up for).
-export const BACKUP_VERSION = 10;
+// 11: Restore Declined, on a deleted bank row the owner said not to add back.
+// 12: Held For, on a statement row waiting for the owner as a possible duplicate.
+export const BACKUP_VERSION = 12;
 
 export interface BackupTransaction {
   id: string;
@@ -76,6 +78,8 @@ export interface BackupTransaction {
   classifiedBy: string;
   groupId: string;
   createdGroupId: string | null; // the group this entry was used to create
+  restoreDeclined: boolean; // deleted, and a statement import is not to ask about adding it back
+  heldFor: string | null; // held as a possible duplicate of this entry
   createdAt: string | null;
   updatedAt: string | null;
 }
@@ -218,6 +222,7 @@ function readTransaction(raw: unknown): BackupTransaction | null {
     payeeBank: optionalString(t.payeeBank),
     upiRef: optionalString(t.upiRef),
     createdGroupId: optionalString(t.createdGroupId),
+    heldFor: optionalString(t.heldFor),
     createdAt: optionalString(t.createdAt),
     updatedAt: optionalString(t.updatedAt),
   };
@@ -228,6 +233,7 @@ function readTransaction(raw: unknown): BackupTransaction | null {
   return {
     id: t.id,
     groupId: groupId || MAIN_GROUP_ID,
+    restoreDeclined: t.restoreDeclined === true,
     source: t.source,
     status: t.status,
     txnDate: t.txnDate,
@@ -736,6 +742,8 @@ const COLUMNS: Column[] = [
   { header: "Bank Key", write: (t) => guard(t.dedupeKey) },
   { header: "Created", write: (t) => t.createdAt ?? "" },
   { header: "Updated", write: (t) => t.updatedAt ?? "" },
+  { header: "Restore Declined", write: (t) => (t.restoreDeclined ? "Yes" : "") },
+  { header: "Held For", write: (t) => guard(t.heldFor) },
 ];
 
 const CATEGORY_LIST = "Category List";
@@ -1411,6 +1419,8 @@ function readCsvTransaction(get: (column: string) => string, seen: Map<string, n
     id,
     groupId: get("Group Id") || MAIN_GROUP_ID,
     createdGroupId: orNull(get("Created Group Id")),
+    restoreDeclined: /^yes$/i.test(get("Restore Declined")),
+    heldFor: orNull(get("Held For")),
     dedupeKey,
     source: parseSourceText(get("Source")),
     status: /^deleted$/i.test(get("Status")) ? "DELETED" : "ACTIVE",

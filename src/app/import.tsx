@@ -208,6 +208,15 @@ export default function ImportStatement() {
               Already imported (skipped): {summary.alreadyStored}
               {skippedWhere ? ` — ${skippedWhere}` : ""}
             </T>
+            {summary.refsLocked > 0 ? (
+              <T style={styles.text}>Matched by the UPI number you typed: {summary.refsLocked} (not added again, number now locked)</T>
+            ) : null}
+            {summary.amountDiffers.map((d) => (
+              <T key={`${d.txnDate}-${d.bankPaise}-${d.entryPaise}`} style={styles.error}>
+                {formatLongDate(d.txnDate)}: the bank has {formatRupees(d.bankPaise)}, your entry with the same UPI number has {formatRupees(d.entryPaise)}. It was
+                not added. Correct your entry's amount and import again.
+              </T>
+            ))}
             {summary.leftOut > 0 ? <T style={styles.text}>Deleted earlier and left out, as you chose: {summary.leftOut}</T> : null}
             {summary.enriched > 0 ? (
               <T style={styles.text}>

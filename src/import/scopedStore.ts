@@ -1,3 +1,4 @@
+import type { TypedRefResult } from "../db/upiRefSql";
 import { scopedKey } from "../domain/groups";
 import type { ParsedTransaction } from "../domain/statementParser";
 import type { Classification } from "../domain/taxonomy";
@@ -10,6 +11,7 @@ export interface KeyedStore {
   copies(bankKeys: string[]): Promise<Map<string, StoredCopy[]>>; // in every group, deleted rows included
   enrich?(rows: ParsedTransaction[]): Promise<{ updated: number; aiLabelled: ParsedTransaction[] }>; // by stored key
   recategorise?(items: { dedupeKey: string; classification: Classification }[], label: string): Promise<number>; // by stored key
+  confirmTyped?(rows: ParsedTransaction[]): Promise<TypedRefResult>; // by bank key: a typed number's key never has a group in front
   insert(rows: ImportedTransaction[], groupId: string, source: TransactionSource): Promise<void>;
 }
 
@@ -45,6 +47,7 @@ export function scopeStore(inner: KeyedStore, groupId: string, source: Transacti
       );
     },
   };
+  if (inner.confirmTyped) store.confirmTyped = inner.confirmTyped.bind(inner);
   if (inner.enrich) {
     const enrich = inner.enrich.bind(inner);
     const smsCopy = (copies: StoredCopy[]) => pickCopy(copies.filter((c) => !c.deleted && c.fromSms), groupId);

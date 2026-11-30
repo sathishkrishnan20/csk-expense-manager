@@ -86,9 +86,19 @@ re-runs the model on imported rows sitting in the fallback (and rows migrated fr
 the first version). Rows the owner categorised by hand (`classified_by = 'manual'`)
 are never touched; editing a row's category marks it manual.
 
-**Hand entries are for cash.** They are never matched against the import, so the
+**Hand entries are for cash**, and new ones default to Payment Method "Cash". The
 "Add & Open GPay" button from the web app was dropped (it would create duplicates).
-New hand entries default to Payment Method "Cash".
+
+**A typed UPI reference number** (schema version 27, backup version 14) is how the
+owner's own entry (`source = 'manual'`: added by hand or by the monthly template) is
+recognised by the bank, for example the income of a transfer into the account. It is
+stored as the row's bank key, `upi:<number>:<D|C>` with no group in front
+(`setTypedRef`, `src/db/upiRefSql.ts`), so every import and bank SMS already skips it.
+When one does and the amount agrees, `ref_locked` is set (`confirmTypedRefs`, through
+`TransactionStore.confirmTyped`) and neither the number nor the direction can change; a
+different amount leaves it unlocked and is reported. Deleting an unlocked entry clears
+its key. UPI only: an IMPS or NEFT statement row has a `row:` key. Chosen by the owner
+over matching by amount and date, which needs answering and gets transfers wrong.
 
 **Account balance** on Home is income minus expenses over everything stored, like the
 web app. Imported rows also show the bank's own balance on their list line.

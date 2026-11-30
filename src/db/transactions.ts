@@ -12,7 +12,9 @@ import { PENDING_AI, fallbackFor } from "../domain/taxonomy";
 import { addSuggestions, addUnsuggested } from "../import/suggestionStore";
 import type { GroupScope } from "../domain/groupScope";
 import { itemKey, itemsBySubcategory, type ChatEntries, type SpendItem } from "../domain/expenseChat";
+import { fromSqlite } from "./assetSql";
 import { getDb, inTransaction } from "./database";
+import { confirmTypedRefs, releaseTypedRef, setTypedRef, type TypedRefResult } from "./upiRefSql";
 import { insertGroup, type GroupInput } from "./groups";
 import type { OpeningIncome } from "../domain/entryGroup";
 
@@ -32,6 +34,9 @@ export interface TransactionRecord {
   groupId: string;
   createdGroupId: string | null; // the group this entry was used to create
   createdAt: string; // when it was first inserted (SQLite UTC time)
+  upiRef: string | null;
+  canTypeRef: boolean; // the owner's own entry, which may be given a UPI reference number (domain/upiRef.ts)
+  refLocked: boolean; // the bank has reported that number, so it and Expense/Credit stay as they are
 }
 
 export interface TransactionInput {
@@ -50,6 +55,8 @@ export interface TransactionInput {
   categoriseLater?: boolean;
   // With categoriseLater, on an edit: the owner chose "Recategorise with AI", so the AI gets one more attempt only.
   recategorise?: boolean;
+  // The typed UPI reference number: a value sets it, null removes it, left out it stays as it is.
+  upiRef?: string | null;
 }
 
 // What actually gets stored for the category columns and classified_by.
@@ -74,10 +81,13 @@ interface Row {
   group_id: string;
   created_group_id: string | null;
   created_at: string;
+  dedupe_key: string | null;
+  upi_ref: string | null;
+  ref_locked: number;
 }
 
 const COLUMNS =
-  "id, txn_date, direction, amount_paise, balance_paise, category, subcategory, payee, payment_method, description, source, classified_by, group_id, created_group_id, created_at";
+  "id, txn_date, direction, amount_paise, balance_paise, category, subcategory, payee, payment_method, description, source, classified_by, group_id, created_group_id, created_at, dedupe_key, upi_ref, ref_locked";
 
 function toRecord(r: Row): TransactionRecord {
   return {
@@ -96,6 +106,9 @@ function toRecord(r: Row): TransactionRecord {
     groupId: r.group_id,
     createdGroupId: r.created_group_id,
     createdAt: r.created_at,
+    upiRef: r.upi_ref,
+    canTypeRef: r.source === "manual" && (r.dedupe_key === null || r.dedupe_key.startsWith("upi:")),
+    refLocked: r.ref_locked === 1,
   };
 }
 
@@ -132,12 +145,13 @@ function newId(): string {
 
 async function insertManual(db: SQLiteDatabase, input: TransactionInput): Promise<void> {
   const stored = categoryFor(input);
+  const id = newId();
   await db.runAsync(
     `INSERT INTO transactions
        (id, source, group_id, created_group_id, txn_date, direction, amount_paise, category, subcategory, payee, payment_method, description, classified_by)
      VALUES (?, 'manual', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
-      newId(),
+      id,
       input.groupId,
       input.createdGroupId ?? null,
       input.txnDate,
@@ -151,10 +165,12 @@ async function insertManual(db: SQLiteDatabase, input: TransactionInput): Promis
       stored.pending ? PENDING_AI : "manual",
     ],
   );
+  if (input.upiRef) await setTypedRef(fromSqlite(db), id, input.upiRef, input.direction);
 }
 
 export async function addTransaction(input: TransactionInput): Promise<void> {
-  await insertManual(await getDb(), input);
+  const db = await getDb();
+  await inTransaction(db, (txn) => insertManual(txn, input));
 }
 
 // A hand entry that may also create a group: the group (with its optional opening income) and the entry go in together,
@@ -185,10 +201,17 @@ export async function addEntries(entries: NewEntry[]): Promise<void> {
 // hands the row back to the AI; choosing a category on a waiting row makes it the owner's.
 export async function updateTransaction(id: string, input: TransactionInput): Promise<void> {
   const db = await getDb();
+  await inTransaction(db, async (txn) => {
+    await writeUpdate(txn, id, input);
+    if (input.upiRef !== undefined) await setTypedRef(fromSqlite(txn), id, input.upiRef, input.direction);
+  });
+}
+
+async function writeUpdate(db: SQLiteDatabase, id: string, input: TransactionInput): Promise<void> {
   const stored = categoryFor(input);
   await db.runAsync(
     `UPDATE transactions SET
-       txn_date = ?, direction = ?, amount_paise = ?,
+       txn_date = ?, direction = CASE WHEN ref_locked = 1 THEN direction ELSE ? END, amount_paise = ?,
        classified_by = CASE
          WHEN ? THEN ?
          WHEN classified_by = ? OR category != ? OR subcategory != ? THEN 'manual'
@@ -220,7 +243,10 @@ export async function updateTransaction(id: string, input: TransactionInput): Pr
 
 export async function deleteTransaction(id: string): Promise<void> {
   const db = await getDb();
-  await db.runAsync("UPDATE transactions SET status = 'DELETED', updated_at = datetime('now') WHERE id = ?", [id]);
+  await inTransaction(db, async (txn) => {
+    await releaseTypedRef(fromSqlite(txn), id);
+    await txn.runAsync("UPDATE transactions SET status = 'DELETED', updated_at = datetime('now') WHERE id = ?", [id]);
+  });
 }
 
 export interface Totals {
@@ -507,6 +533,15 @@ const keyedSqliteStore: KeyedStore = {
       }
     });
     return { updated, aiLabelled };
+  },
+
+  async confirmTyped(rows) {
+    const db = await getDb();
+    let result: TypedRefResult = { locked: 0, differs: [] };
+    await inTransaction(db, async (txn) => {
+      result = await confirmTypedRefs(fromSqlite(txn), rows);
+    });
+    return result;
   },
 
   // The category the AI gives an entry now that it knows the UPI note. An entry the owner categorised in the meantime is left alone.

@@ -28,7 +28,7 @@ test("a row without a UPI number is found again although its description is spac
 
 test("the line about an emailed statement", () => {
   assert.equal(
-    describeBankMail({ added: 3, alreadyThere: 2, deleted: 1, held: 1, groupName: "Main", uncategorised: null }),
+    describeBankMail({ added: 3, alreadyThere: 2, deleted: 1, amountDiffers: 0, held: 1, groupName: "Main", uncategorised: null }),
     "Bank statement: 3 added to Main, 2 already there, 1 you deleted left out, 1 possible duplicate to review.",
   );
 });

@@ -45,6 +45,7 @@ export async function importEmailedStatement(pages: PdfTextItem[][], onProgress:
     alreadyThere: summary.alreadyStored,
     deleted: summary.deletedEarlier.length + summary.leftOut,
     held: holds.size,
+    amountDiffers: summary.amountDiffers.length,
     groupName: groups.find((g) => g.id === groupId)?.name ?? "Main",
     uncategorised: problem,
   };

@@ -50,7 +50,7 @@ export function helpTopics(platform: HelpPlatform): HelpTopic[] {
           bullets: [
             "Works with the CSV, XLS, XLSX or PDF statement from your bank, both the PDF emailed to you and the one downloaded from ICICI net banking (UPI narrations are read for the payee and your note). In Mail or Files you can tap a statement, then Share, then CSK Manager.",
             "For a locked PDF, save its password under Config > Statement passwords first. The app tries every saved password, and checks that the balances and totals on the statement add up before saving anything (the downloaded PDF has no totals, so its serial numbers and balances are checked); if they do not, nothing is imported.",
-            "A transaction already in the app is skipped, whichever group it is in, so importing an overlapping statement is safe and nothing is in two groups. The summary says which groups hold the skipped ones. A UPI payment is matched by its 12-digit UPI number (and whether it was money in or out); other rows by date, amount, balance and bank narration (spaces ignored). An import you start yourself does not match entries you typed; a statement that arrives by email does ask about look-alikes (below).",
+            "A transaction already in the app is skipped, whichever group it is in, so importing an overlapping statement is safe and nothing is in two groups. The summary says which groups hold the skipped ones. A UPI payment is matched by its 12-digit UPI number (and whether it was money in or out); other rows by date, amount, balance and bank narration (spaces ignored). An entry you typed is matched only if you gave it the payment's UPI number (see Adding by hand); a statement that arrives by email also asks about look-alikes (below).",
             "A row you deleted is not added again on its own: the import summary lists such rows and asks. Add them back and categorise restores them into the group you are importing into and asks the AI again (a category you set by hand is kept). Don't add, don't ask again leaves them out of every later import without asking. If you leave the screen without answering, you are asked next time.",
             "Debits go to your expense categories; credits go to the subcategories under Income.",
             "Anything the AI cannot place, an expense or a credit, goes to Others : Uncategorised. It never puts an entry in a category you do not have. Instead it can suggest one: see AI suggestions under Categories and Re-classify.",
@@ -71,6 +71,12 @@ export function helpTopics(platform: HelpPlatform): HelpTopic[] {
         },
         {
           text: 'No time to pick a category? Tick "Categorise later with AI". The entry shows as "Waiting for AI" until you run Re-classify, which sorts many entries in one go.',
+        },
+        {
+          text: "Payments your bank will also report: type the 12-digit UPI reference number (UPI transaction ID or UTR, not the name@bank UPI ID) on your entry, either one you added or one the monthly template made. A statement or bank SMS with that number, in or out the same way, is then not added again, in any group, and the number and Expense or Credit are locked. Put it on the entry that shows the money as your bank does: for money you move into your account, that is the Credit (such as a month group's starting income), not the expense that creates the group.",
+        },
+        {
+          text: "Until the bank has reported it you can correct or remove the number, and deleting the entry frees it. If the number matches but the amount differs, the payment is still not added; the import summary says so, and the number stays unlocked until you correct the amount and import again.",
         },
       ],
     },

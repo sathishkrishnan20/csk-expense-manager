@@ -56,7 +56,8 @@ const LEGACY_BACKUP_FORMAT = "expense-manager-backup";
 // 11: Restore Declined, on a deleted bank row the owner said not to add back.
 // 12: Held For, on a statement row waiting for the owner as a possible duplicate.
 // 13: the cloud backup settings (automatic on or off, copies to keep).
-export const BACKUP_VERSION = 13;
+// 14: Ref Locked, on an entry whose typed UPI number the bank has reported.
+export const BACKUP_VERSION = 14;
 
 export interface BackupTransaction {
   id: string;
@@ -82,6 +83,7 @@ export interface BackupTransaction {
   createdGroupId: string | null; // the group this entry was used to create
   restoreDeclined: boolean; // deleted, and a statement import is not to ask about adding it back
   heldFor: string | null; // held as a possible duplicate of this entry
+  refLocked: boolean; // the bank has reported the UPI number typed on this entry, so it cannot be changed
   createdAt: string | null;
   updatedAt: string | null;
 }
@@ -256,6 +258,7 @@ function readTransaction(raw: unknown): BackupTransaction | null {
     id: t.id,
     groupId: groupId || MAIN_GROUP_ID,
     restoreDeclined: t.restoreDeclined === true,
+    refLocked: t.refLocked === true,
     source: t.source,
     status: t.status,
     txnDate: t.txnDate,
@@ -771,6 +774,7 @@ const COLUMNS: Column[] = [
   { header: "Updated", write: (t) => t.updatedAt ?? "" },
   { header: "Restore Declined", write: (t) => (t.restoreDeclined ? "Yes" : "") },
   { header: "Held For", write: (t) => guard(t.heldFor) },
+  { header: "Ref Locked", write: (t) => (t.refLocked ? "Yes" : "") },
 ];
 
 const CATEGORY_LIST = "Category List";
@@ -1461,6 +1465,7 @@ function readCsvTransaction(get: (column: string) => string, seen: Map<string, n
     createdGroupId: orNull(get("Created Group Id")),
     restoreDeclined: /^yes$/i.test(get("Restore Declined")),
     heldFor: orNull(get("Held For")),
+    refLocked: /^yes$/i.test(get("Ref Locked")),
     dedupeKey,
     source: parseSourceText(get("Source")),
     status: /^deleted$/i.test(get("Status")) ? "DELETED" : "ACTIVE",

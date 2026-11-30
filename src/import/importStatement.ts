@@ -1,3 +1,4 @@
+import type { TypedRefResult } from "../db/upiRefSql";
 import type { ParsedTransaction } from "../domain/statementParser";
 import { inferPaymentMethod, parseStatement, type ParseResult } from "../domain/statementParser";
 import { FALLBACK } from "../domain/masterData";
@@ -22,6 +23,8 @@ export interface TransactionStore {
   enrich?(rows: ParsedTransaction[]): Promise<{ updated: number; aiLabelled: ParsedTransaction[] }>;
   // Sets the category the AI now gives such entries, unless the owner has chosen one meanwhile. Returns how many changed.
   recategorise?(items: { dedupeKey: string; classification: Classification }[], label: string): Promise<number>;
+  // Rows already in the app: locks the entries whose typed UPI number they carry (db/upiRefSql.ts).
+  confirmTyped?(rows: ParsedTransaction[]): Promise<TypedRefResult>;
   insert(rows: ImportedTransaction[]): Promise<void>;
 }
 
@@ -41,6 +44,8 @@ export interface ImportSummary {
   alreadyIn: { groupId: string; count: number }[]; // where those are
   enriched: number; // of those, entries that came from a bank SMS and got their payee, note and balance from this statement
   recategorised: number; // of those, entries the AI then put in a better category, now that it can see the UPI note
+  refsLocked: number; // of those, the owner's own entries now confirmed by the UPI number typed on them
+  amountDiffers: { txnDate: string; payee: string | null; bankPaise: number; entryPaise: number }[]; // number matches, amount does not
   // Rows of this file the owner deleted earlier. They are not added again unless the owner
   // asks (see restoreDeleted), so a deliberate delete survives importing an overlapping statement.
   deletedEarlier: ParsedTransaction[];
@@ -120,6 +125,10 @@ export async function importParsed({ rows, skippedLines }: ParseResult, deps: Im
     }
   }
 
+  // An entry the owner typed this payment's UPI number on is the same payment: it is not added, and is now locked.
+  const here = [...unique.values()].filter((r) => existing.has(r.dedupeKey) && !deleted.has(r.dedupeKey));
+  const typed = here.length > 0 && deps.store.confirmTyped ? await deps.store.confirmTyped(here) : { locked: 0, differs: [] };
+
   const summary: ImportSummary = {
     parsed: rows.length,
     skippedLines,
@@ -128,6 +137,11 @@ export async function importParsed({ rows, skippedLines }: ParseResult, deps: Im
     alreadyIn: [...inGroup].map(([groupId, count]) => ({ groupId, count })),
     enriched,
     recategorised,
+    refsLocked: typed.locked,
+    amountDiffers: typed.differs.map(({ dedupeKey, entryPaise }) => {
+      const r = unique.get(dedupeKey)!;
+      return { txnDate: r.txnDate, payee: r.payee, bankPaise: r.amountPaise, entryPaise };
+    }),
     deletedEarlier,
     leftOut,
     imported: 0,

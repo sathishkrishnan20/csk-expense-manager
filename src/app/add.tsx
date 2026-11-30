@@ -4,7 +4,7 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { loadCategories, loadPaymentMethods } from "../db/config";
 import { listGroupsWithBalances } from "../db/groups";
-import { addEntries, addTransaction, deleteTransaction, getTransaction, updateTransaction } from "../db/transactions";
+import { addEntries, addTransaction, deleteTransaction, getTransaction, updateTransaction, type TransactionInput } from "../db/transactions";
 import { ADDED_PHRASE, parseCreatedAt } from "../domain/transactionSource";
 import { parseAmountInput, toISODate } from "../domain/format";
 import { heldOpening, incomeClassFor, openingIncomeFor, suggestGroup, validateNewGroups, type GroupPlan } from "../domain/entryGroup";
@@ -19,6 +19,7 @@ import {
   type CategoryDef,
 } from "../domain/masterData";
 import { PENDING_AI, type Direction } from "../domain/taxonomy";
+import { cleanUpiRef, upiRefProblem } from "../domain/upiRef";
 import { confirmAction } from "../platform/dialogs";
 import { resolveHomeGroupId } from "../db/homeGroup";
 import { AppHeader, HeaderTextButton } from "../ui/Header";
@@ -47,6 +48,10 @@ export default function AddTransaction() {
   const [payee, setPayee] = useState("");
   const [method, setMethod] = useState("");
   const [description, setDescription] = useState("");
+  // The UPI reference number (domain/upiRef.ts): a new entry and the owner's own entries have the field; the bank's reporting it locks it.
+  const [upiRef, setUpiRef] = useState("");
+  const [canTypeRef, setCanTypeRef] = useState(true);
+  const [refLocked, setRefLocked] = useState(false);
   // Leave the category for "Re-classify Uncategorised" to fill in with AI.
   const [categoriseLater, setCategoriseLater] = useState(false);
   const [wasPending, setWasPending] = useState(false);
@@ -100,6 +105,9 @@ export default function AddTransaction() {
         setPayee(record.payee ?? "");
         setMethod(record.paymentMethod ?? "");
         setDescription(record.description ?? "");
+        setCanTypeRef(record.canTypeRef);
+        setRefLocked(record.refLocked);
+        setUpiRef(record.canTypeRef ? (record.upiRef ?? "") : "");
       } else {
         // Hand entries are meant for cash, so start there.
         setMethod(pms.includes("Cash") ? "Cash" : "");
@@ -129,6 +137,7 @@ export default function AddTransaction() {
   const recategorise = editing && isRecategorise(category, subcategory);
 
   const changeDirection = (next: Direction) => {
+    if (refLocked) return;
     setDirection(next);
     setCategory(next === "credit" ? INCOME_CATEGORY : "");
     setSubcategory("");
@@ -169,7 +178,8 @@ export default function AddTransaction() {
   // An empty name is not shown as an error until the owner has touched the field.
   const shownGroupProblem = groupProblem && (plan.name.trim() !== "" || groupEdits.name !== undefined) ? groupProblem : null;
 
-  const canSave = !!amount && !!payee.trim() && (categoriseLater || (!!category && !!subcategory)) && !groupProblem;
+  const refProblem = canTypeRef && !refLocked ? upiRefProblem(upiRef) : null;
+  const canSave = !!amount && !!payee.trim() && (categoriseLater || (!!category && !!subcategory)) && !groupProblem && !refProblem;
   // Hand entries can be left for the AI; imported and already-categorised rows cannot.
   const canCategoriseLater = !editing || wasPending;
 
@@ -191,8 +201,18 @@ export default function AddTransaction() {
       payee: payee.trim(),
       paymentMethod: method || null,
       description: description.trim() || null,
+      upiRef: canTypeRef && !refLocked ? upiRef || null : undefined,
     };
 
+    // The one thing that can stop a save is a UPI number already on another entry.
+    try {
+      await save(input, amountPaise);
+    } catch (err) {
+      snackbar.show(err instanceof Error ? err.message : String(err), 5000);
+    }
+  };
+
+  const save = async (input: TransactionInput, amountPaise: number) => {
     if (editing) {
       await updateTransaction(id, input);
       router.back();
@@ -226,6 +246,7 @@ export default function AddTransaction() {
     setAmount("");
     setPayee("");
     setDescription("");
+    setUpiRef("");
     setMethod(methods.includes("Cash") ? "Cash" : "");
   };
 
@@ -307,6 +328,23 @@ export default function AddTransaction() {
         />
         <SelectField label="Payment Method" value={method} options={methods} onChange={setMethod} />
         <OutlinedInput label="Description" value={description} onChangeText={setDescription} />
+        {canTypeRef ? (
+          <>
+            <OutlinedInput
+              label="UPI reference number (optional)"
+              value={upiRef}
+              onChangeText={(text) => setUpiRef(cleanUpiRef(text))}
+              keyboardType="number-pad"
+              editable={!refLocked}
+            />
+            {refProblem ? <T style={styles.error}>{refProblem}</T> : null}
+            <T style={styles.note}>
+              {refLocked
+                ? "Your bank has reported this payment, so the number and Expense or Credit cannot be changed."
+                : "For a payment your bank will also report: the 12-digit number (UPI transaction ID or UTR). The statement or bank SMS with it is then not added again, and the number is locked."}
+            </T>
+          </>
+        ) : null}
         {canCreateGroup ? (
           <>
             <CheckOption

@@ -37,6 +37,7 @@ const tx = (over: Partial<BackupTransaction> = {}): BackupTransaction => ({
   createdGroupId: null,
   restoreDeclined: false,
   heldFor: null,
+  refLocked: false,
   createdAt: "2026-10-25 06:00:00",
   updatedAt: "2026-10-25 06:00:00",
   ...over,
@@ -571,7 +572,7 @@ test("the source of an entry survives a backup, and a Source in a file is read a
   // A file edited by hand: an unknown word is read as manual, never as a source the app does not have.
   const edited = text.replace(",Sms,", ",Whatever,");
   assert.equal(parseBackup(edited).backup.transactions[0].source, "manual");
-  assert.equal(BACKUP_VERSION, 13);
+  assert.equal(BACKUP_VERSION, 14);
 });
 
 // ---- For, Item, the two lists and exchanges (version 7)
@@ -761,4 +762,10 @@ test("the cloud backup settings survive CSV and JSON, and a file without them ha
   assert.deepEqual(parseBackup(JSON.stringify(original)).backup.settings, { autoBackup: true, copies: 10 });
   assert.deepEqual(parseBackup(serializeBackup(backup())).backup.settings, { autoBackup: null, copies: null });
   assert.deepEqual(parseBackup(JSON.stringify(backup({ settings: { autoBackup: false, copies: 99 } }))).backup.settings, { autoBackup: false, copies: null });
+});
+
+test("a typed UPI number and its lock survive a backup", () => {
+  const original = backup({ transactions: [tx({ source: "manual", dedupeKey: "upi:629618527541:D", upiRef: "629618527541", refLocked: true })] });
+  const read = parseBackup(serializeBackup(original)).backup.transactions[0];
+  assert.deepEqual([read.dedupeKey, read.upiRef, read.refLocked], ["upi:629618527541:D", "629618527541", true]);
 });

@@ -127,9 +127,12 @@ export function inferPaymentMethod(narration: string): string | null {
   return /^UPI\b/i.test(narration.trim()) ? "UPI" : null;
 }
 
+// A UPI payment's key: its 12-digit number and which way the money went. Also the key of an entry the owner typed that number on (domain/upiRef.ts).
+export const upiKey = (ref: string, direction: "debit" | "credit"): string => `upi:${ref}:${direction === "debit" ? "D" : "C"}`;
+
 export function buildDedupeKey(t: Omit<ParsedTransaction, "dedupeKey">): string {
   const dir = t.direction === "debit" ? "D" : "C";
-  if (t.upiRef) return `upi:${t.upiRef}:${dir}`;
+  if (t.upiRef) return upiKey(t.upiRef, t.direction);
   const narration = t.narration.toLowerCase().replace(/\s+/g, " ");
   return `row:${t.txnDate}|${dir}|${t.amountPaise}|${t.balancePaise ?? ""}|${narration}`;
 }

@@ -4,7 +4,7 @@ import { DEFAULT_CATEGORIES, DEFAULT_PAYMENT_METHODS, FALLBACK } from "../domain
 import { fromSqlite, migrateAssetsV18 } from "./assetSql";
 import { ASSET_EXCHANGES_SQL, ASSET_OPTIONS_SQL, CHAT_HISTORY_SQL, DROP_TEMPLATE_V23_SQL, MONTH_TEMPLATE_SQL, REBUILD_TRANSACTIONS, SAVINGS_SQL, TRAIN_COLUMNS_V19, needsTemplateRebuild, needsTransactionsRebuild, transactionsTableSql } from "./schemaSql";
 
-export const SCHEMA_VERSION = 26;
+export const SCHEMA_VERSION = 27;
 
 const SCHEMA = `
 -- A group is a separate ledger (see domain/groups.ts). 'main' holds everything entered before groups existed.
@@ -194,6 +194,10 @@ async function migrate(db: SQLite.SQLiteDatabase): Promise<void> {
     // Version 26 holds possible duplicates from emailed statements; also before the rebuild.
     if (!now.some((c) => c.name === "held_for")) {
       await txn.execAsync("ALTER TABLE transactions ADD COLUMN held_for TEXT");
+    }
+    // Version 27 locks a typed UPI number once the bank has reported it; also before the rebuild.
+    if (!now.some((c) => c.name === "ref_locked")) {
+      await txn.execAsync("ALTER TABLE transactions ADD COLUMN ref_locked INTEGER NOT NULL DEFAULT 0");
     }
 
     // Version 4 added groups. Existing rows become Main through the column default. The index is created

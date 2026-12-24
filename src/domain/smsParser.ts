@@ -6,8 +6,10 @@ import { buildDedupeKey, parseAmountPaise, parseDate, type ParsedTransaction } f
 // statement import does not add it twice. Anything else (a card or ATM message, an OTP, a wording not seen before) comes back as
 // null and is shown to the owner as a message that could not be read.
 //
-// Written from the ICICI wording:
+// Written from the two ICICI debit wordings, the older one and the newer one:
 //   "ICICI Bank Acct XX236 debited for Rs 10.00 on 02-Nov-26; SRI LAKSHMI PRO credited. UPI:667202052735. Call 18002662 ..."
+//   "ICICI Bank Savings Account XX236 is debited for Rs 6.00 on 24-Dec-26 at 19:34:10 for payment to AMUTHA SUPER MA from UPI App.
+//    UPI Ref. No.: 672427798516. Call 18002662 for dispute."
 // The credit wording ("... credited with Rs 500.00 on 02-Nov-26 from NAME. UPI:...") is read from the same rules but has not been
 // checked against a real message.
 
@@ -23,7 +25,10 @@ export interface SmsTransaction {
 const AMOUNT = /(?:Rs\.?|INR|₹)\s*([\d,]+(?:\.\d{1,2})?)/i;
 const DATE = /\bon\s+(\d{1,2}[-/ ][A-Za-z]{3,9}[-/ ]\d{2,4}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4})/i;
 const UPI_REF = /\bUPI\b[^0-9]{0,25}(\d{12})\b/i;
-const ACCOUNT = /\bA\/?c(?:ct)?\.?\s*(?:no\.?\s*)?([Xx*]+\d{2,4})\b/;
+const ACCOUNT = /\bA(?:\/?c(?:ct)?|ccount)\.?\s*(?:no\.?\s*)?([Xx*]+\d{2,4})\b/;
+
+// Who a debit paid: "; NAME credited" in the older wording, "payment to NAME from UPI App" in the newer one.
+const DEBIT_PAYEES = [/;\s*([^;]+?)\s+credited\b/i, /\bpayment\s+to\s+(.+?)(?:\s+from\s+UPI\b|\s*\.?\s*UPI\s+Ref\b)/i];
 
 // "SRI LAKSHMI PRO." -> "SRI LAKSHMI PRO"
 const tidyPayee = (raw: string | undefined): string | null => {
@@ -52,7 +57,7 @@ export function parseBankSms(text: string, receivedAt: Date): SmsTransaction | n
 
   const payee =
     direction === "debit"
-      ? tidyPayee(/;\s*([^;]+?)\s+credited\b/i.exec(t)?.[1])
+      ? tidyPayee(DEBIT_PAYEES.map((pattern) => pattern.exec(t)?.[1]).find(Boolean))
       : tidyPayee(/\bfrom\s+(.+?)\s*\.?\s*(?:UPI\b|$)/i.exec(t)?.[1]);
 
   return { direction, amountPaise, txnDate, upiRef: ref[1], payee, account: ACCOUNT.exec(t)?.[1] ?? null };

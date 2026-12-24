@@ -17,6 +17,19 @@ test("an ICICI UPI debit is read: amount, date, reference, payee and account", (
   });
 });
 
+test("the newer ICICI wording gives the payee and account too", () => {
+  const sms =
+    "ICICI Bank Savings Account XX236 is debited for Rs 6.00 on 24-Dec-26 at 19:34:10 for payment to AMUTHA SUPER MA from UPI App. UPI Ref. No.: 672427798516. Call 18002662 for dispute.";
+  assert.deepEqual(parseBankSms(sms, NOW), {
+    direction: "debit",
+    amountPaise: 600,
+    txnDate: "2026-12-24",
+    upiRef: "672427798516",
+    payee: "AMUTHA SUPER MA",
+    account: "XX236",
+  });
+});
+
 test("the row for the importer uses the same key a statement row has, so the statement does not add it twice", () => {
   const row = smsToParsed(parseBankSms(DEBIT, NOW)!);
   assert.equal(row.dedupeKey, "upi:667202052735:D");
